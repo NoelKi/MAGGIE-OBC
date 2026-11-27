@@ -54,8 +54,10 @@ static const char README_TEXT[] =
 "\r\n"
 "Aufbau:  /MAGGIE/<Datum>/<Uhrzeit>_B<Boot-Nr>/\r\n"
 "  Ein Ordner pro Tag, darin ein Ordner pro Experiment. Aufgezeichnet wird\r\n"
-"  NUR im Experiment: ab SODS (ohne SODS ab LO bzw. SOE) bis Strom aus oder\r\n"
-"  zurueck nach PRE_LAUNCH. Am Boden (PRE_LAUNCH, TEST) wird nichts gespeichert.\r\n"
+"  NUR im Experiment: ab SODS (ohne SODS ab LO bzw. SOE) bis LO + 500 s oder\r\n"
+"  zurueck nach PRE_LAUNCH. Dann sind alle Dateien geschlossen - das Abschalten\r\n"
+"  am Flugende kann sie nicht mehr beschaedigen. Am Boden (PRE_LAUNCH, TEST)\r\n"
+"  wird nichts gespeichert.\r\n"
 "  Ein Neustart im Flug legt einen neuen Ordner an (neue Boot-Nr.).\r\n"
 "  Datum/Uhrzeit = Moment des Experimentbeginns. Die Bodenstation stellt die\r\n"
 "  Uhr ueber den Uplink (bis LO). Ohne Uplink gilt die Teensy-Uhr - ohne\r\n"
@@ -331,15 +333,19 @@ void SdLogger::makeSessionNames() {
 }
 
 void SdLogger::startSession() {
+    done_ = false;
+    if (status_ == SdLogStatus::DONE) status_ = SdLogStatus::READY;
     if (recording_) return;
     recording_ = true;
     Log.println("INFO  [SdLogger]: Experiment beginnt - Aufzeichnung startet.");
 }
 
-void SdLogger::stopSession() {
+void SdLogger::stopSession(bool flight_done) {
+    done_ = flight_done;
+    if (status_ == SdLogStatus::READY && done_) status_ = SdLogStatus::DONE;
     if (!recording_) return;
     recording_ = false;
-    Log.println("INFO  [SdLogger]: Zurueck am Boden - Aufzeichnung endet, Dateien werden geschlossen.");
+    Log.println("INFO  [SdLogger]: Aufzeichnung endet, Dateien werden geschlossen.");
 }
 
 void SdLogger::discardPending() {
@@ -812,7 +818,7 @@ void SdLogger::closeStep(uint32_t now_ms) {
     for (uint8_t f = 0; f < F_COUNT; f++) dirty_[f] = false;
     draining_ = false;
     setup_  = Setup::IDLE;
-    status_ = SdLogStatus::READY;
+    status_ = idleStatus();
     Log.printf("INFO  [SdLogger]: Aufzeichnung %s geschlossen (%lu KB).\n", session_,
                static_cast<unsigned long>(writtenKb()));
 }
@@ -865,7 +871,7 @@ void SdLogger::setupStep(uint32_t now_ms) {
             }
             if (checkDuration(t0, now_ms, "LIESMICH.TXT")) {
                 setup_  = Setup::IDLE;   // Karte geprueft - wartet auf startSession()
-                status_ = SdLogStatus::READY;
+                status_ = idleStatus();
             }
             return;
         }

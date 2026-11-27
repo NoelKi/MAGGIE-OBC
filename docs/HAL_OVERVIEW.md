@@ -170,8 +170,12 @@ Counterpart on the ground: `MAGGIE_SERVER/app/routes/command.py`.
   describes every column. Each CSV starts with `t_s` (seconds since boot) and
   `zustand` (mission state).
 - Recording runs only during the experiment: from SODS (without SODS from LO,
-  resp. SOE) until power off or the return to PRE_LAUNCH, and again right
-  after a reboot in flight (new folder, new boot number). On the ground
+  resp. SOE) until LO + 500 s (`SD_STOP_AFTER_LO_MS`) or the return to
+  PRE_LAUNCH, and again right after a reboot in flight (new folder, new boot
+  number). At LO + 500 s all files are closed (status DONE) so that the
+  power cut at the end of the flight cannot damage them; the seconds since LO
+  are kept in EEPROM, so a later reboot does not start a new folder. Without
+  an LO signal, t0 - 70 s counts as LO (closes earlier rather than later). On the ground
   (PRE_LAUNCH, TEST) the card is mounted and checked (`/MAGGIE`,
   `LIESMICH.TXT`, status READY) but nothing is stored. The day and session
   folders are created at the start, named after the RTC at that moment.

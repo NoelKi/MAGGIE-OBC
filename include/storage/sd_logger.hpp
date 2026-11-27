@@ -29,9 +29,10 @@
  * die Karte, wenn System startSession() ruft - beim Flugbeginn (SODS, ohne
  * SODS bei LO bzw. SOE) und nach einem Neustart im Flug. Erst dann werden
  * Tages- und Experimentordner angelegt, mit der Uhrzeit DIESES Moments.
- * stopSession() (Rueckkehr nach PRE_LAUNCH) schreibt den Rest, schliesst die
- * Dateien und wartet wieder auf den naechsten Beginn. Am Boden (PRE_LAUNCH,
- * TEST) wird nichts gespeichert.
+ * stopSession() schreibt den Rest, schliesst die Dateien und wartet wieder:
+ * bei LO + 500 s (Status DONE - geschlossen, bevor am Flugende der Strom
+ * wegfaellt) und bei Rueckkehr nach PRE_LAUNCH (READY). Am Boden
+ * (PRE_LAUNCH, TEST) wird nichts gespeichert.
  *
  * Datum und Uhrzeit kommen aus der Teensy-Uhr. Die stellt der Uplink
  * (Telecommand TIME_SET_HI/LO, sendet der Server von selbst) - bis LO gibt es
@@ -87,6 +88,7 @@ enum class SdLogStatus : uint8_t {
     DISABLED = 4,   ///< nach Watchdog-Reset in der Karte / Minimalmodus aus
     BUFFERING = 5,  ///< vor begin() - sammelt nur im RAM
     READY    = 6,   ///< Karte geprueft, wartet auf den Experimentbeginn (speichert nichts)
+    DONE     = 7,   ///< Aufzeichnung des Flugs abgeschlossen (LO + 500 s), Dateien zu
 };
 
 enum class SdLogFail : uint8_t {
@@ -199,8 +201,12 @@ public:
      * service()-Aufrufe). Ab sofort werden Datensaetze angenommen.
      */
     void startSession();
-    /// Aufzeichnung beenden: Rest schreiben, Dateien schliessen, wieder READY.
-    void stopSession();
+    /**
+     * @brief Aufzeichnung beenden: Rest schreiben, Dateien schliessen.
+     * @param flight_done true = Flug fertig (LO + 500 s): danach Status DONE
+     *                    statt READY. Geht auch ohne laufende Aufzeichnung.
+     */
+    void stopSession(bool flight_done = false);
     bool recording() const { return recording_; }
 
     /// Aktuellen Missionszustand fuer die Spalte "zustand" merken.
@@ -252,6 +258,8 @@ private:
     bool     recording_  = false;   ///< startSession() bis stopSession()
     bool     boot_phase_ = true;    ///< bis zum ersten service(): sammeln
     bool     draining_   = false;   ///< CLOSE nach RUN: erst alles schreiben
+    bool     done_       = false;   ///< stopSession(true): Ruhestatus DONE statt READY
+    SdLogStatus idleStatus() const { return done_ ? SdLogStatus::DONE : SdLogStatus::READY; }
 
     char date_dir_[24] = {};   ///< "/MAGGIE/2026-11-19"
     char session_[48]  = {};   ///< "/MAGGIE/2026-11-19/093512_B00042"

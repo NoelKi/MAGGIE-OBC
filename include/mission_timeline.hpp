@@ -16,6 +16,7 @@
  *   DESCENT      HDRM 1 schliessen, 10 ms spaeter HDRM 2 - ebenfalls wiederholt,
  *                bis zu; dann den Motor blockieren (alle Motor-Pins HIGH) bis
  *                Strom aus / STATE_RESET
+ *   LO + 500 s   SD-Aufzeichnung endet, Dateien geschlossen (SD_STOP_AFTER_LO_MS)
  *
  * Zeitbezug: In ASCENT laeuft die Zeit ab LO, ab EXPERIMENT ab t0 (Eintritt in
  * EXPERIMENT). ROBOT_ARM und DESCENT behalten t0.
@@ -57,6 +58,13 @@ constexpr int16_t HDRM_OPEN_MIN_DEG = 140;
 /// So nah an der Ausgangslage gilt ein HDRM beim Schliessen als ZU.
 constexpr int16_t HDRM_CLOSE_TOL_DEG = 25;
 
+/// SD-Karte: Aufzeichnung endet so lange nach LO - die Dateien werden
+/// geschlossen, BEVOR der Strom am Flugende wegfaellt (Nutzer, 27.11.2026).
+/// Ohne LO-Signal gilt t0 - ASCENT_MAX_MS als LO (eher frueher schliessen).
+constexpr uint32_t SD_STOP_AFTER_LO_MS = 500000;
+
+static_assert(SD_STOP_AFTER_LO_MS > ASCENT_MAX_MS + MICROGRAVITY_END_MS,
+              "SD-Aufzeichnung muss das ganze Experiment umfassen");
 static_assert(HDRM_OPEN_AT_MS + HDRM_STAGGER_MS < DESCENT_AT_MS,
               "HDRMs muessen vor DESCENT geoeffnet sein");
 static_assert(HDRM_OPEN_MIN_DEG > 0 && HDRM_OPEN_MIN_DEG <= -HDRM_OPEN_DEG,

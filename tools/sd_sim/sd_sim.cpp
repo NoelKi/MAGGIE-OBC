@@ -505,6 +505,37 @@ static void scenarioAbortSetup() {
     check(csvRows(s + "/IMU.csv", "IMU.csv") == c2.imu, "IMU vollstaendig");
 }
 
+/// LO + 500 s: Flug fertig - Dateien zu, Status DONE, danach nichts mehr.
+static void scenarioFlightDone() {
+    printf("\n== LO + 500 s: Aufzeichnung abgeschlossen ==\n");
+    const std::string root = newCard("done");
+    g_us = 0;
+    static SdLogger sd;
+    sd = SdLogger{};
+    sd.begin(4, false);
+    sd.startSession();
+    Counts c, after;
+    for (uint32_t ms = 1; ms <= 5000; ms++) tick(sd, ms, c, true);
+    sd.stopSession(true);
+    for (uint32_t ms = 5001; ms <= 9000; ms++) tick(sd, ms, after, true);
+    check(sd.status() == SdLogStatus::DONE, "Status DONE");
+    const uint32_t ops = g_card.ops;
+    for (uint32_t ms = 9001; ms <= 12000; ms++) tick(sd, ms, after, true);
+    check(g_card.ops == ops && sd.fillPercent() == 0, "danach kein Kartenzugriff, nichts gesammelt");
+    const std::string s = root + std::string(sd.sessionPath());
+    check(csvRows(s + "/IMU.csv", "IMU.csv") == c.imu, "IMU bis zum Ende vollstaendig");
+    check(csvRows(s + "/ARM_RAW.csv", "ARM_RAW.csv") == c.arm_raw, "ARM_RAW bis zum Ende vollstaendig");
+
+    // Neustart im Flug nach LO + 500 s: stopSession(true) ohne Aufzeichnung.
+    static SdLogger sd2;
+    sd2 = SdLogger{};
+    sd2.begin(5, false);
+    sd2.stopSession(true);
+    for (uint32_t ms = 12001; ms <= 13000; ms++) tick(sd2, ms, after, true);
+    check(sd2.status() == SdLogStatus::DONE, "Neustart danach: gleich DONE, kein neuer Ordner");
+    check(listDirs(root + "/MAGGIE").size() == 2, "nur der eine Tagesordner + LIESMICH");
+}
+
 int main() {
     Log.verbose = getenv("SD_SIM_VERBOSE") != nullptr;
     scenarioNormal();
@@ -517,6 +548,7 @@ int main() {
     scenarioSameSecond();
     scenarioSessions();
     scenarioAbortSetup();
+    scenarioFlightDone();
     printf("\n%s - %d Pruefung(en) fehlgeschlagen.\n", g_failed ? "FEHLER" : "ALLES OK", g_failed);
     return g_failed ? 1 : 0;
 }

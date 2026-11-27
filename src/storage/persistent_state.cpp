@@ -18,6 +18,8 @@ static constexpr int     ADDR_ARM_STEP_A     = 15;   // 15..18
 static constexpr int     ADDR_ARM_STEP_B     = 19;   // 19..22
 static constexpr int     ADDR_HDRM_BLIND     = 23;
 static constexpr int     ADDR_HDRM_BLIND_INV = 24;
+static constexpr int     ADDR_LO_AGE         = 25;   // 2 Byte, Wert + 1 (0 = kein LO)
+static constexpr int     ADDR_LO_AGE_INV     = 27;   // 2 Byte
 static constexpr uint8_t MAGIC           = 0x4D;   // 'M'
 
 void PersistentState::begin() {
@@ -139,4 +141,28 @@ void PersistentState::saveArmStep(uint16_t step) {
 void PersistentState::resetArmStep() {
     writeStepSlot(ADDR_ARM_STEP_A, 0);
     writeStepSlot(ADDR_ARM_STEP_B, 0);
+}
+
+static void writeU16Pair(int addr, int addr_inv, uint16_t v) {
+    const uint16_t inv = static_cast<uint16_t>(~v);
+    EEPROM.update(addr,         static_cast<uint8_t>(v));
+    EEPROM.update(addr + 1,     static_cast<uint8_t>(v >> 8));
+    EEPROM.update(addr_inv,     static_cast<uint8_t>(inv));
+    EEPROM.update(addr_inv + 1, static_cast<uint8_t>(inv >> 8));
+}
+
+bool PersistentState::loadLoAge(uint16_t& seconds) const {
+    const uint16_t v   = EEPROM.read(ADDR_LO_AGE)     | (EEPROM.read(ADDR_LO_AGE + 1) << 8);
+    const uint16_t inv = EEPROM.read(ADDR_LO_AGE_INV) | (EEPROM.read(ADDR_LO_AGE_INV + 1) << 8);
+    if (static_cast<uint16_t>(~v) != inv || v == 0) return false;
+    seconds = static_cast<uint16_t>(v - 1);
+    return true;
+}
+
+void PersistentState::saveLoAge(uint16_t seconds) {
+    writeU16Pair(ADDR_LO_AGE, ADDR_LO_AGE_INV, seconds >= 0xFFFE ? 0xFFFF : static_cast<uint16_t>(seconds + 1));
+}
+
+void PersistentState::clearLoAge() {
+    writeU16Pair(ADDR_LO_AGE, ADDR_LO_AGE_INV, 0);
 }

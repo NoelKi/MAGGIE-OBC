@@ -254,7 +254,7 @@ static constexpr uint8_t DL_FLIGHT_HDRM_BLIND   = 0x40;  ///< ein HDRM nur auf Z
 
 // SYS/STATE STATUS2 - was laeuft gerade (live, nicht nur "initialisiert")
 static constexpr uint8_t DL_LIVE_ARM_LINK   = 0x01;  ///< RCU antwortet
-static constexpr uint8_t DL_LIVE_SD         = 0x02;  ///< SD-Karte bereit (READY) oder schreibt
+static constexpr uint8_t DL_LIVE_SD         = 0x02;  ///< SD-Karte ok: bereit, schreibt oder abgeschlossen
 static constexpr uint8_t DL_LIVE_FLIGHT_SW  = 0x04;  ///< Flug-Schalter Arm an
 static constexpr uint8_t DL_LIVE_MINIMAL    = 0x08;  ///< Minimalmodus (Boot-Guard)
 static constexpr uint8_t DL_LIVE_CAM_SHIFT  = 4;     ///< Bits 4..7: Kamera 1..4 antwortet

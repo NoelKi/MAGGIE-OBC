@@ -291,9 +291,36 @@ bool System::init(bool after_watchdog_reset) {
     boot_stored_       = stored;
     boot_start_        = start;
     boot_elapsed_ms_   = elapsed;
+    // LO-Zeitpunkt fuer das Ende der SD-Aufzeichnung (LO + 500 s). Gesichert
+    // jede Sekunde; fehlt der Wert, wird geschaetzt - eher zu frueh als zu spaet.
+    // Die Dauer des Ausfalls selbst ist (wie beim Checkpoint) nicht messbar.
+    if (!StateMachine::isGround(start) && start != MissionState::ARMED) {
+        uint16_t lo_age = 0;
+        uint32_t since_lo_ms;
+        if (persist_.loadLoAge(lo_age)) {
+            since_lo_ms   = lo_age * 1000UL;
+            lo_age_saved_ = lo_age;
+        } else if (start == MissionState::ASCENT) {
+            since_lo_ms = elapsed;
+        } else if (start == MissionState::DESCENT) {
+            since_lo_ms = timeline::ASCENT_MAX_MS + timeline::DESCENT_AT_MS;
+        } else {
+            since_lo_ms = elapsed + timeline::ASCENT_MAX_MS;
+        }
+        lo_known_       = true;
+        lo_ms_          = now - since_lo_ms;
+        sd_flight_done_ = since_lo_ms >= timeline::SD_STOP_AFTER_LO_MS;
+    }
     // Neustart im Flug: sofort weiter aufzeichnen (neuer Ordner, neue Boot-Nr.).
     // Noch vor dem ersten service() - so sind auch die Boot-Meldungen drauf.
-    if (!StateMachine::isGround(start)) startSdSession("Neustart im Flug");
+    // Nach LO + 500 s nicht mehr: die Aufzeichnung ist abgeschlossen.
+    if (sd_flight_done_) {
+        sd_.stopSession(true);
+        Log.println("INFO  [System]: SD-Aufzeichnung dieses Flugs bereits abgeschlossen (LO + 500 s) - "
+                    "kein neuer Ordner.");
+    } else if (!StateMachine::isGround(start)) {
+        startSdSession("Neustart im Flug");
+    }
     persist_.saveState(static_cast<uint8_t>(start));   // z.B. TEST -> PRE_LAUNCH festhalten
     if (start == MissionState::DESCENT) planDescent(now);   // Motoren wieder blockieren
 
@@ -509,6 +536,7 @@ void System::run() {
     // Flugzeit sichern, dann Bordspeicher: beides nie bei laufendem Motor.
     stage(Stage::LOOP_CHECKPOINT);
     updateCheckpoint(now);
+    updateSdFlightEnd(now);
     sd_.service(now, !motorsRunning());   // setzt selbst LOOP_SD / LOOP_SD_FORMAT
 
     stage(Stage::NONE);
@@ -799,7 +827,8 @@ void System::sendStatusFrame(uint32_t now_ms) {
     // SD "ok" = Karte geprueft und bereit oder schreibt. Am Boden steht sie
     // auf READY (aufgezeichnet wird erst ab SODS) - das ist kein Fehler.
     if (sd_.status() == SdLogStatus::ACTIVE || sd_.status() == SdLogStatus::READY ||
-        sd_.status() == SdLogStatus::SETUP)            live |= DL_LIVE_SD;
+        sd_.status() == SdLogStatus::SETUP  || sd_.status() == SdLogStatus::DONE)
+        live |= DL_LIVE_SD;
     if (arm_flight_enabled_)                           live |= DL_LIVE_FLIGHT_SW;
     if (bootguard::minimalMode())                      live |= DL_LIVE_MINIMAL;
     if (cam_ && cam_ready_) {
@@ -1232,6 +1261,19 @@ void System::onStateChanged(MissionState previous, MissionState current, uint32_
         last_checkpoint_s_ = 0;                  // neuer Zeitbezug (LO bzw. t0)
         persist_.saveCheckpoint(0);
     }
+    // LO-Zeitpunkt fuer das Ende der SD-Aufzeichnung. Ohne LO-Signal (direkt
+    // SOE) gilt t0 - ASCENT_MAX_MS: die Dateien schliessen eher frueher.
+    if (flight_begins || current == MissionState::PRE_LAUNCH) {
+        lo_known_       = false;
+        sd_flight_done_ = false;
+        lo_age_saved_   = 0xFFFF;
+        persist_.clearLoAge();
+    }
+    if (current == MissionState::ASCENT ||
+        (current == MissionState::EXPERIMENT && !lo_known_)) {
+        lo_ms_    = current == MissionState::ASCENT ? now_ms : now_ms - timeline::ASCENT_MAX_MS;
+        lo_known_ = true;
+    }
     // Kameras: Sicherheits-Start (sie nehmen eigentlich selbst auf). Nie Stopp.
     if (current == MissionState::ARMED || current == MissionState::ASCENT ||
         current == MissionState::EXPERIMENT) {
@@ -1660,6 +1702,29 @@ void System::updateCheckpoint(uint32_t now_ms) {
     // Fortschritt der Flug-Trajektorie fuer ein Fortsetzen nach Neustart.
     // Hoechstens 1 s alt - resume() sucht ab hier RESUME_SEARCH_STEPS weit.
     if (arm_flight_.active()) persist_.saveArmStep(arm_flight_.step());
+}
+
+void System::updateSdFlightEnd(uint32_t now_ms) {
+    if (!lo_known_ || StateMachine::isGround(state_machine_.getState())) return;
+    const uint32_t since_lo = now_ms - lo_ms_;
+
+    if (!sd_flight_done_ && since_lo >= timeline::SD_STOP_AFTER_LO_MS) {
+        sd_flight_done_ = true;
+        Log.printf("INFO  [System]: LO + %lu s - SD-Aufzeichnung endet, Dateien werden geschlossen "
+                   "(vor dem Abschalten am Flugende).\n",
+                   static_cast<unsigned long>(timeline::SD_STOP_AFTER_LO_MS / 1000));
+        sd_.eventf("SD_ENDE", "LO + %lu s, Dateien werden geschlossen",
+                   static_cast<unsigned long>(timeline::SD_STOP_AFTER_LO_MS / 1000));
+        sd_.stopSession(true);
+    }
+
+    // Jede volle Sekunde sichern (bis 500 s - danach aendert sich nichts mehr).
+    if (motorsRunning()) return;   // Flash sperrt Interrupts - siehe persistent_state.hpp
+    const uint32_t cap = timeline::SD_STOP_AFTER_LO_MS / 1000;
+    const uint16_t s = static_cast<uint16_t>(since_lo / 1000 > cap ? cap : since_lo / 1000);
+    if (s == lo_age_saved_) return;
+    lo_age_saved_ = s;
+    persist_.saveLoAge(s);
 }
 
 bool System::commandAllowed(UplinkOpcode op) const {

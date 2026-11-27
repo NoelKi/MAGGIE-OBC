@@ -25,6 +25,8 @@
  *   19..22 arm_step B  - zweites Fach, abwechselnd beschrieben
  *   23    hdrm_blind   - Bit i = HDRM i+1 ohne Encoder-Bestaetigung "offen"
  *   24    ~hdrm_blind
+ *   25..26 lo_age      - s seit LO + 1 (0 = kein LO in diesem Flug), fuer das
+ *   27..28 ~lo_age       Ende der SD-Aufzeichnung (SD_STOP_AFTER_LO_MS)
  *
  * Jeder Wert hat ein invertiertes Pruefbyte. Ein ungueltiger Wert (nie
  * beschrieben, Stromausfall mitten im Schreiben) liest sich als 0.
@@ -85,6 +87,11 @@ public:
     /// Dann bricht der Arm ab, wenn er nicht vorankommt. 0, wenn ungueltig.
     uint8_t loadHdrmBlind() const;
     void saveHdrmBlind(uint8_t mask);
+
+    /// Sekunden seit LO (SD-Ende nach Neustart). false = kein LO / ungueltig.
+    bool loadLoAge(uint16_t& seconds) const;
+    void saveLoAge(uint16_t seconds);
+    void clearLoAge();
 
     /// Flug-Schalter des Roboterarms (ARM_FLIGHT_ENABLE). false, wenn ungueltig.
     bool loadArmFlightEnable() const;

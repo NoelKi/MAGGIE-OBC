@@ -101,6 +101,12 @@ private:
     static constexpr uint32_t TIME_MIN_VALID    = 1767225600UL; ///< 2026-01-01, frueher = Unsinn
     static constexpr int32_t  TIME_TOLERANCE_S  = 2;            ///< darunter nicht neu stellen
 
+    // Ende der SD-Aufzeichnung bei LO + SD_STOP_AFTER_LO_MS (mission_timeline.hpp).
+    bool     lo_known_       = false;    ///< LO-Zeitpunkt dieses Flugs bekannt
+    uint32_t lo_ms_          = 0;        ///< millis() bei LO (ggf. geschaetzt)
+    uint16_t lo_age_saved_   = 0xFFFF;   ///< zuletzt im EEPROM gesicherte s seit LO
+    bool     sd_flight_done_ = false;    ///< LO + 500 s erreicht, Dateien geschlossen
+
     // -----------------------------------------------------------------------
     // Zustandsmaschine
     // -----------------------------------------------------------------------
@@ -294,6 +300,8 @@ private:
     void startSdSession(const char* trigger);
     /// INFO.txt: Boot-Nr., Firmware, Reset-Grund, Ausloeser, Uhrzeit + Quelle.
     void writeSdInfo(const char* trigger);
+    /// Jede Sekunde: s seit LO sichern, bei LO + 500 s die SD-Aufzeichnung beenden.
+    void updateSdFlightEnd(uint32_t now_ms);
     /// TIME_SET_HI/LO: Teensy-Uhr aus dem Uplink stellen.
     void handleTimeSync(const UplinkCommand& cmd, uint32_t now_ms);
     void handleStateMachine(uint32_t now_ms);

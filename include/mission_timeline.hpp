@@ -63,6 +63,12 @@ constexpr int16_t HDRM_CLOSE_TOL_DEG = 25;
 /// Ohne LO-Signal gilt t0 - ASCENT_MAX_MS als LO (eher frueher schliessen).
 constexpr uint32_t SD_STOP_AFTER_LO_MS = 500000;
 
+/// SD-Karte: Steht die Uhr beim Beginn auf Unsinn (Stromausfall, ohne
+/// Knopfzelle 2019-01-01) und kam noch keine Uhrzeit per Uplink, wird der
+/// Ordner so lange spaeter angelegt - der Server sendet die Uhrzeit sofort,
+/// wenn er einen Neustart des OBC sieht. Die Daten warten im RAM (256 KB).
+constexpr uint32_t SD_CLOCK_WAIT_MS = 5000;
+
 static_assert(SD_STOP_AFTER_LO_MS > ASCENT_MAX_MS + MICROGRAVITY_END_MS,
               "SD-Aufzeichnung muss das ganze Experiment umfassen");
 static_assert(HDRM_OPEN_AT_MS + HDRM_STAGGER_MS < DESCENT_AT_MS,

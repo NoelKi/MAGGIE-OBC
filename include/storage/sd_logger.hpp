@@ -209,6 +209,11 @@ public:
     void stopSession(bool flight_done = false);
     bool recording() const { return recording_; }
 
+    /// Ordner noch nicht anlegen (Uhr unplausibel, Uplink-Zeit steht aus).
+    /// Die Datensaetze warten so lange im Ring - nur kurz halten (Sekunden).
+    void holdFolder(bool hold) { hold_folder_ = hold; }
+    bool folderHeld() const { return hold_folder_; }
+
     /// Aktuellen Missionszustand fuer die Spalte "zustand" merken.
     void setState(uint8_t state) { state_ = state; }
 
@@ -259,6 +264,7 @@ private:
     bool     boot_phase_ = true;    ///< bis zum ersten service(): sammeln
     bool     draining_   = false;   ///< CLOSE nach RUN: erst alles schreiben
     bool     done_       = false;   ///< stopSession(true): Ruhestatus DONE statt READY
+    bool     hold_folder_ = false;  ///< holdFolder(): IDLE -> DATE noch nicht
     SdLogStatus idleStatus() const { return done_ ? SdLogStatus::DONE : SdLogStatus::READY; }
 
     char date_dir_[24] = {};   ///< "/MAGGIE/2026-11-19"

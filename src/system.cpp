@@ -310,6 +310,19 @@ bool System::init(bool after_watchdog_reset) {
         lo_known_       = true;
         lo_ms_          = now - since_lo_ms;
         sd_flight_done_ = since_lo_ms >= timeline::SD_STOP_AFTER_LO_MS;
+
+        // Stromausfall im Flug: Uhr verloren, und ab LO stellt sie kein Uplink
+        // mehr. Dann Uhrzeit bei LO + Zeit seit LO (Ausfalldauer fehlt).
+        const uint32_t lo_unix = persist_.loadLoUnix();
+        if (rtc_get() < TIME_MIN_VALID && lo_unix >= TIME_MIN_VALID) {
+            const uint32_t t = lo_unix + since_lo_ms / 1000;
+            rtc_set(t);
+            time_from_lo_ = true;
+            char clock[24];
+            SdLogger::formatClock(t, clock, sizeof(clock));
+            Log.printf("INFO  [System]: Uhr nach Neustart im Flug aus der Uhrzeit bei LO gestellt: %s.\n",
+                       clock);
+        }
     }
     // Neustart im Flug: sofort weiter aufzeichnen (neuer Ordner, neue Boot-Nr.).
     // Noch vor dem ersten service() - so sind auch die Boot-Meldungen drauf.
@@ -378,11 +391,42 @@ void System::logBootGuard() {
 
 void System::startSdSession(const char* trigger) {
     sd_.startSession();
+    // Uhr unplausibel und noch keine Uhrzeit vom Uplink: Ordner kurz
+    // zurueckhalten - der Server schickt sie gleich nach einem Neustart.
+    if (rtc_get() < TIME_MIN_VALID && !time_from_uplink_ && !time_from_lo_) {
+        sd_.holdFolder(true);
+        sd_wait_since_ms_ = millis();
+        sd_info_pending_  = trigger;
+        Log.printf("INFO  [System]: SD-Aufzeichnung ab %s - Uhr unplausibel, warte bis %lu s auf "
+                   "die Uhrzeit vom Uplink (Daten im RAM).\n", trigger,
+                   static_cast<unsigned long>(timeline::SD_CLOCK_WAIT_MS / 1000));
+        return;
+    }
     writeSdInfo(trigger);
     char clock[24];
     SdLogger::formatClock(rtc_get(), clock, sizeof(clock));
     Log.printf("INFO  [System]: SD-Aufzeichnung ab %s, Uhrzeit %s (%s).\n", trigger, clock,
                time_from_uplink_ ? "per Uplink gestellt" : "Teensy-Uhr, kein Uplink-Zeitsignal");
+}
+
+void System::updateSdClockWait(uint32_t now_ms) {
+    if (!sd_.folderHeld()) return;
+    const bool timeout = now_ms - sd_wait_since_ms_ >= timeline::SD_CLOCK_WAIT_MS;
+    if (!time_from_uplink_ && !timeout && sd_.recording()) return;
+    sd_.holdFolder(false);
+    if (!sd_.recording() || !sd_info_pending_) {   // inzwischen beendet
+        sd_info_pending_ = nullptr;
+        return;
+    }
+    char clock[24];
+    SdLogger::formatClock(rtc_get(), clock, sizeof(clock));
+    Log.printf("INFO  [System]: SD-Ordner wird angelegt, Uhrzeit %s (%s, nach %lu ms).\n", clock,
+               time_from_uplink_ ? "per Uplink gestellt" : "KEINE Uplink-Zeit - Teensy-Uhr",
+               static_cast<unsigned long>(now_ms - sd_wait_since_ms_));
+    writeSdInfo(sd_info_pending_);
+    sd_.infof("Ordner %lu ms nach Beginn angelegt (Warten auf die Uhrzeit)",
+              static_cast<unsigned long>(now_ms - sd_wait_since_ms_));
+    sd_info_pending_ = nullptr;
 }
 
 void System::writeSdInfo(const char* trigger) {
@@ -398,6 +442,9 @@ void System::writeSdInfo(const char* trigger) {
     if (time_from_uplink_) {
         sd_.infof("Quelle der Uhrzeit: Uplink (Bodenstation, Ortszeit), zuletzt bestaetigt vor %lu s",
                   static_cast<unsigned long>((millis() - time_sync_ms_) / 1000));
+    } else if (time_from_lo_) {
+        sd_.infof("Quelle der Uhrzeit: Uhrzeit bei LO (EEPROM) + Flugzeit - Neustart im Flug, "
+                  "die Dauer des Stromausfalls fehlt (Uhr etwas zu frueh)");
     } else {
         sd_.infof("Quelle der Uhrzeit: Teensy-Uhr - seit diesem Start kein Zeitsignal per Uplink "
                   "(ohne Knopfzelle nach einem Stromausfall evtl. falsch)");
@@ -537,6 +584,7 @@ void System::run() {
     stage(Stage::LOOP_CHECKPOINT);
     updateCheckpoint(now);
     updateSdFlightEnd(now);
+    updateSdClockWait(now);
     sd_.service(now, !motorsRunning());   // setzt selbst LOOP_SD / LOOP_SD_FORMAT
 
     stage(Stage::NONE);
@@ -1268,11 +1316,16 @@ void System::onStateChanged(MissionState previous, MissionState current, uint32_
         sd_flight_done_ = false;
         lo_age_saved_   = 0xFFFF;
         persist_.clearLoAge();
+        persist_.saveLoUnix(0);
     }
     if (current == MissionState::ASCENT ||
         (current == MissionState::EXPERIMENT && !lo_known_)) {
         lo_ms_    = current == MissionState::ASCENT ? now_ms : now_ms - timeline::ASCENT_MAX_MS;
         lo_known_ = true;
+        // Uhrzeit bei LO - nur wenn die Uhr stimmen kann (Uplink bis LO).
+        const uint32_t rtc = static_cast<uint32_t>(rtc_get());
+        const uint32_t back_s = (now_ms - lo_ms_) / 1000;
+        persist_.saveLoUnix(rtc >= TIME_MIN_VALID ? rtc - back_s : 0);
     }
     // Kameras: Sicherheits-Start (sie nehmen eigentlich selbst auf). Nie Stopp.
     if (current == MissionState::ARMED || current == MissionState::ASCENT ||

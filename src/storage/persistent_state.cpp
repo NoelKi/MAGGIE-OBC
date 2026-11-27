@@ -20,6 +20,8 @@ static constexpr int     ADDR_HDRM_BLIND     = 23;
 static constexpr int     ADDR_HDRM_BLIND_INV = 24;
 static constexpr int     ADDR_LO_AGE         = 25;   // 2 Byte, Wert + 1 (0 = kein LO)
 static constexpr int     ADDR_LO_AGE_INV     = 27;   // 2 Byte
+static constexpr int     ADDR_LO_UNIX        = 29;   // 4 Byte, 0 = unbekannt
+static constexpr int     ADDR_LO_UNIX_INV    = 33;   // 4 Byte
 static constexpr uint8_t MAGIC           = 0x4D;   // 'M'
 
 void PersistentState::begin() {
@@ -165,4 +167,21 @@ void PersistentState::saveLoAge(uint16_t seconds) {
 
 void PersistentState::clearLoAge() {
     writeU16Pair(ADDR_LO_AGE, ADDR_LO_AGE_INV, 0);
+}
+
+uint32_t PersistentState::loadLoUnix() const {
+    uint32_t v = 0, inv = 0;
+    for (int i = 0; i < 4; i++) {
+        v   |= static_cast<uint32_t>(EEPROM.read(ADDR_LO_UNIX + i)) << (8 * i);
+        inv |= static_cast<uint32_t>(EEPROM.read(ADDR_LO_UNIX_INV + i)) << (8 * i);
+    }
+    return ~v == inv ? v : 0;
+}
+
+void PersistentState::saveLoUnix(uint32_t unix_s) {
+    const uint32_t inv = ~unix_s;
+    for (int i = 0; i < 4; i++) {
+        EEPROM.update(ADDR_LO_UNIX + i,     static_cast<uint8_t>(unix_s >> (8 * i)));
+        EEPROM.update(ADDR_LO_UNIX_INV + i, static_cast<uint8_t>(inv >> (8 * i)));
+    }
 }

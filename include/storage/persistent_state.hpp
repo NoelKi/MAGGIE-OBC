@@ -27,6 +27,8 @@
  *   24    ~hdrm_blind
  *   25..26 lo_age      - s seit LO + 1 (0 = kein LO in diesem Flug), fuer das
  *   27..28 ~lo_age       Ende der SD-Aufzeichnung (SD_STOP_AFTER_LO_MS)
+ *   29..32 lo_unix     - Uhrzeit bei LO (s seit 1970, 0 = unbekannt): stellt die
+ *   33..36 ~lo_unix      Uhr nach einem Stromausfall im Flug (kein Uplink mehr)
  *
  * Jeder Wert hat ein invertiertes Pruefbyte. Ein ungueltiger Wert (nie
  * beschrieben, Stromausfall mitten im Schreiben) liest sich als 0.
@@ -92,6 +94,10 @@ public:
     bool loadLoAge(uint16_t& seconds) const;
     void saveLoAge(uint16_t seconds);
     void clearLoAge();
+
+    /// Uhrzeit bei LO (0 = unbekannt / ungueltig).
+    uint32_t loadLoUnix() const;
+    void saveLoUnix(uint32_t unix_s);
 
     /// Flug-Schalter des Roboterarms (ARM_FLIGHT_ENABLE). false, wenn ungueltig.
     bool loadArmFlightEnable() const;

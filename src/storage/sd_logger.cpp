@@ -786,7 +786,7 @@ void SdLogger::service(uint32_t now_ms, bool io_allowed) {
     bootguard::Scope guard(Stage::LOOP_SD);
     switch (setup_) {
         case Setup::IDLE:
-            if (!recording_) return;
+            if (!recording_ || hold_folder_) return;
             makeSessionNames();
             addHeaders();
             setup_  = Setup::DATE;

@@ -536,6 +536,37 @@ static void scenarioFlightDone() {
     check(listDirs(root + "/MAGGIE").size() == 2, "nur der eine Tagesordner + LIESMICH");
 }
 
+/// Uhr unplausibel: Ordner bis zu 5 s spaeter (holdFolder), dann mit der neuen Uhr.
+static void scenarioClockWait() {
+    printf("\n== Ordner wartet 5 s auf die Uhrzeit (volle Datenrate) ==\n");
+    const std::string root = newCard("clockwait");
+    g_us = 0;
+    const unsigned long rtc_saved = g_rtc;
+    g_rtc = 1546300800UL;   // 2019-01-01 - Stromausfall ohne Knopfzelle
+    static SdLogger sd;
+    sd = SdLogger{};
+    sd.begin(8, false);
+    sd.startSession();      // wie Neustart im Flug: vor dem ersten service()
+    sd.holdFolder(true);
+    Counts c;
+    for (uint32_t ms = 1; ms <= 5000; ms++) tick(sd, ms, c, true);
+    check(listDirs(root + "/MAGGIE").size() == 1, "waehrend des Wartens kein Ordner");
+    printf("    Puffer nach 5 s: %u %%\n", sd.fillPercent());
+    g_rtc = 1795773600UL - 5;   // Uplink: 2026-11-27 10:00:00 bei t = 5 s
+    sd.holdFolder(false);
+    for (uint32_t ms = 5001; ms <= 15000; ms++) tick(sd, ms, c, true);
+    for (uint32_t ms = 15001; ms <= 20000; ms++) { g_us = ms * 1000ULL; sd.service(ms, true); }
+    check(sd.dropped() == 0, "nichts verworfen");
+    const auto runs = listDirs(root + "/MAGGIE/2026-11-27");
+    check(runs.size() == 1 && runs[0] == "100000_B00008", "Ordner mit der Uplink-Zeit: 2026-11-27/100000_B00008");
+    if (runs.size() == 1) {
+        const std::string s = root + "/MAGGIE/2026-11-27/" + runs[0];
+        check(csvRows(s + "/IMU.csv", "IMU.csv") == c.imu, "IMU ab t = 0 vollstaendig (auch die 5 s Warten)");
+        check(csvRows(s + "/ARM_RAW.csv", "ARM_RAW.csv") == c.arm_raw, "ARM_RAW vollstaendig");
+    }
+    g_rtc = rtc_saved;
+}
+
 int main() {
     Log.verbose = getenv("SD_SIM_VERBOSE") != nullptr;
     scenarioNormal();
@@ -549,6 +580,7 @@ int main() {
     scenarioSessions();
     scenarioAbortSetup();
     scenarioFlightDone();
+    scenarioClockWait();
     printf("\n%s - %d Pruefung(en) fehlgeschlagen.\n", g_failed ? "FEHLER" : "ALLES OK", g_failed);
     return g_failed ? 1 : 0;
 }

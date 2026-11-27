@@ -106,6 +106,9 @@ private:
     uint32_t lo_ms_          = 0;        ///< millis() bei LO (ggf. geschaetzt)
     uint16_t lo_age_saved_   = 0xFFFF;   ///< zuletzt im EEPROM gesicherte s seit LO
     bool     sd_flight_done_ = false;    ///< LO + 500 s erreicht, Dateien geschlossen
+    bool     time_from_lo_   = false;    ///< Uhr nach Neustart aus Uhrzeit bei LO geschaetzt
+    const char* sd_info_pending_ = nullptr;   ///< INFO.txt erst nach dem Warten auf die Uhr
+    uint32_t sd_wait_since_ms_   = 0;
 
     // -----------------------------------------------------------------------
     // Zustandsmaschine
@@ -302,6 +305,8 @@ private:
     void writeSdInfo(const char* trigger);
     /// Jede Sekunde: s seit LO sichern, bei LO + 500 s die SD-Aufzeichnung beenden.
     void updateSdFlightEnd(uint32_t now_ms);
+    /// Wartet die SD-Aufzeichnung auf die Uhrzeit (SD_CLOCK_WAIT_MS)? Freigeben.
+    void updateSdClockWait(uint32_t now_ms);
     /// TIME_SET_HI/LO: Teensy-Uhr aus dem Uplink stellen.
     void handleTimeSync(const UplinkCommand& cmd, uint32_t now_ms);
     void handleStateMachine(uint32_t now_ms);

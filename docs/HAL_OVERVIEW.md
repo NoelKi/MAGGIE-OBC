@@ -181,8 +181,13 @@ Counterpart on the ground: `MAGGIE_SERVER/app/routes/command.py`.
   folders are created at the start, named after the RTC at that moment.
 - The RTC is set over the uplink (`TIME_SET_HI/LO`, the server sends the
   ground station's local time every 30 s while the TC port is open; the uplink
-  exists until LO). Without uplink the Teensy RTC is used as is - without a
-  coin cell it restarts at 2019-01-01 after a power loss. `INFO.txt` says which
+  exists until LO, and the server sends it at once when it sees the OBC
+  reboot). If the RTC is implausible at the start (2019 after a power loss)
+  and no uplink time came yet, the folder is created up to 5 s later
+  (`SD_CLOCK_WAIT_MS`, data waits in RAM). The time at LO is kept in EEPROM:
+  after a power loss in flight the RTC is set to that + time since LO.
+  Otherwise the Teensy RTC is used as is - without a coin cell it restarts at
+  2019-01-01 after a power loss. `INFO.txt` says which
   source was used; a correction during recording appears as `UHRZEIT` in
   `EVENTS.csv`.
 - Content: IMU 100 Hz incl. chip temperature, every force conversion with full

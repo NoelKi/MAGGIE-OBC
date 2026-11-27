@@ -106,8 +106,10 @@ Vom Nutzer am 19.11.2026 als "wirklich wichtig" festgelegt:
   nach PRE_LAUNCH (`System::commitStateChange`). Am Boden (PRE_LAUNCH, TEST)
   wird nichts gespeichert. Ordner werden erst beim Beginn angelegt.
 - Datum/Uhrzeit kommen vom Uplink (`TIME_SET_HI/LO`, der Server sendet sie
-  selbst alle `TIME_SYNC_S`), nur ohne Uplink von der Teensy-Uhr. Die Quelle
-  steht in `INFO.txt`.
+  selbst alle `TIME_SYNC_S` und sofort nach einem OBC-Neustart). Bei
+  unplausibler Uhr wartet der Ordner bis `SD_CLOCK_WAIT_MS` darauf. Nach
+  Stromausfall im Flug: Uhrzeit bei LO (EEPROM) + Zeit seit LO. Sonst
+  Teensy-Uhr. Die Quelle steht in `INFO.txt`.
   Neue Messwerte bekommen einen eigenen Datensatz-Typ und eine Spalte bzw.
   Datei, und `LIESMICH.TXT` (Text in `sd_logger.cpp`) wird mitgepflegt.
 - `push*()` darf nie auf die Karte zugreifen; Kartenzugriffe nur in

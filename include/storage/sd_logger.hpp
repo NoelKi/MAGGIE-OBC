@@ -12,8 +12,8 @@
  * Ordner und Dateien
  * ---------------------------------------------------------------------------
  *   /MAGGIE/LIESMICH.TXT                    Aufbau und Spalten (einmal angelegt)
- *   /MAGGIE/2026-11-19/                     ein Ordner pro Tag (Teensy-Uhr)
- *   /MAGGIE/2026-11-19/093512_B00042/       ein Start: Uhrzeit + Boot-Nummer
+ *   /MAGGIE/2026-11-19/                     ein Ordner pro Tag
+ *   /MAGGIE/2026-11-19/093512_B00042/       ein Experiment: Uhrzeit bei Beginn + Boot-Nr.
  *       INFO.txt  LOG.txt  EVENTS.csv  SYS.csv  IMU.csv  FORCE_T1.csv
  *       FORCE_T2.csv  MOTOR.csv  ARM_JOINTS.csv  ARM_MODULE_IMU.csv
  *       ARM_POWER.csv  ARM_RCU_IMU.csv  ARM_RAW.csv  CAMERA.csv
@@ -21,16 +21,32 @@
  * Jede CSV-Datei beginnt mit den Spalten t_s (Sekunden seit Start, ms genau)
  * und zustand. Spalten und Einheiten: LIESMICH.TXT (Text in sd_logger.cpp).
  *
- * Die Uhr des Teensy steht ohne Knopfzelle an VBAT nach einem Stromausfall
- * auf 2019-01-01 (nur direkt nach dem Flashen stimmt sie). Dann stimmt der Tagesordner nicht - es geht
- * aber nichts verloren, und die Boot-Nummer haelt die Starts auseinander.
+ * ---------------------------------------------------------------------------
+ * Aufzeichnung nur im Experiment (Nutzer, 27.11.2026)
+ * ---------------------------------------------------------------------------
+ * begin() bindet die Karte beim Booten nur ein und legt /MAGGIE und
+ * LIESMICH.TXT an (Karte geprueft, Status READY). Messdaten kommen erst auf
+ * die Karte, wenn System startSession() ruft - beim Flugbeginn (SODS, ohne
+ * SODS bei LO bzw. SOE) und nach einem Neustart im Flug. Erst dann werden
+ * Tages- und Experimentordner angelegt, mit der Uhrzeit DIESES Moments.
+ * stopSession() (Rueckkehr nach PRE_LAUNCH) schreibt den Rest, schliesst die
+ * Dateien und wartet wieder auf den naechsten Beginn. Am Boden (PRE_LAUNCH,
+ * TEST) wird nichts gespeichert.
+ *
+ * Datum und Uhrzeit kommen aus der Teensy-Uhr. Die stellt der Uplink
+ * (Telecommand TIME_SET_HI/LO, sendet der Server von selbst) - bis LO gibt es
+ * den Uplink, beim SODS stimmt die Uhr also. Ohne Uplink bleibt die Teensy-Uhr
+ * (ohne Knopfzelle nach einem Stromausfall 2019-01-01); dann stimmt der
+ * Tagesordner nicht, die Boot-Nummer haelt die Starts trotzdem auseinander.
  *
  * ---------------------------------------------------------------------------
  * Ablauf
  * ---------------------------------------------------------------------------
  *   push*()   Messwert als kompakten Binaer-Datensatz in den RAM-Ring
- *             (256 KB). Kein Kartenzugriff, kehrt sofort zurueck. Geht schon
- *             vor begin() - die Boot-Meldungen landen so auch auf der Karte.
+ *             (256 KB). Kein Kartenzugriff, kehrt sofort zurueck. Ausserhalb
+ *             einer Aufzeichnung wird der Datensatz verworfen. Bis zum ersten
+ *             service() wird gesammelt: Startet die Aufzeichnung schon in
+ *             init() (Neustart im Flug), sind die Boot-Meldungen mit drauf.
  *   service() jeden Loop:
  *             1. Datensaetze aus dem Ring in Text umwandeln (reine Rechenzeit,
  *                je Datei ein 2-KB-Textpuffer).
@@ -53,7 +69,8 @@
  *    (boot_guard.hpp). Haengt die Karte bis zum Watchdog-Reset, bleibt sie
  *    beim naechsten Start aus.
  * 5. Keine langen Operationen: kein Verzeichnis-Scan, keine Abfrage des
- *    freien Platzes (dauert bei grossen Karten > 1 s), kein Datei-Wechsel.
+ *    freien Platzes (dauert bei grossen Karten > 1 s), kein Datei-Wechsel
+ *    waehrend einer Aufzeichnung.
  */
 
 /// Typ eines Datensatzes im Ring.
@@ -69,6 +86,7 @@ enum class SdLogStatus : uint8_t {
     FAILED   = 3,   ///< Fehler, aus bis zum naechsten Start (Grund: SdLogFail)
     DISABLED = 4,   ///< nach Watchdog-Reset in der Karte / Minimalmodus aus
     BUFFERING = 5,  ///< vor begin() - sammelt nur im RAM
+    READY    = 6,   ///< Karte geprueft, wartet auf den Experimentbeginn (speichert nichts)
 };
 
 enum class SdLogFail : uint8_t {
@@ -174,6 +192,17 @@ public:
      */
     bool begin(uint32_t boot_count, bool disabled);
 
+    /**
+     * @brief Aufzeichnung beginnen (Flugbeginn, Neustart im Flug).
+     *
+     * Ordnernamen kommen aus der Teensy-Uhr im Moment des Anlegens (naechste
+     * service()-Aufrufe). Ab sofort werden Datensaetze angenommen.
+     */
+    void startSession();
+    /// Aufzeichnung beenden: Rest schreiben, Dateien schliessen, wieder READY.
+    void stopSession();
+    bool recording() const { return recording_; }
+
     /// Aktuellen Missionszustand fuer die Spalte "zustand" merken.
     void setState(uint8_t state) { state_ = state; }
 
@@ -208,8 +237,11 @@ public:
     uint8_t  fillPercent() const;
     const char* sessionPath() const { return session_; }
 
+    /// Unix-Zeit als "2026-11-27 10:00:00" (out mindestens 20 Zeichen).
+    static void formatClock(uint32_t unix_s, char* out, size_t n);
+
 private:
-    enum class Setup : uint8_t { ROOT, README, DATE, SESSION, OPEN, RUN };
+    enum class Setup : uint8_t { ROOT, README, IDLE, DATE, SESSION, OPEN, RUN, CLOSE };
 
     SdLogStatus status_ = SdLogStatus::BUFFERING;
     SdLogFail   fail_   = SdLogFail::NONE;
@@ -217,6 +249,9 @@ private:
     uint8_t  open_next_ = 0;
     uint8_t  state_  = 0;
     uint32_t boot_count_ = 0;
+    bool     recording_  = false;   ///< startSession() bis stopSession()
+    bool     boot_phase_ = true;    ///< bis zum ersten service(): sammeln
+    bool     draining_   = false;   ///< CLOSE nach RUN: erst alles schreiben
 
     char date_dir_[24] = {};   ///< "/MAGGIE/2026-11-19"
     char session_[48]  = {};   ///< "/MAGGIE/2026-11-19/093512_B00042"
@@ -237,9 +272,14 @@ private:
     uint32_t slow_first_ms_ = 0;
 
     bool acceptsData() const {
-        return status_ == SdLogStatus::BUFFERING || status_ == SdLogStatus::SETUP ||
-               status_ == SdLogStatus::ACTIVE;
+        if (status_ == SdLogStatus::NO_CARD || status_ == SdLogStatus::FAILED ||
+            status_ == SdLogStatus::DISABLED) return false;
+        if (setup_ == Setup::CLOSE) return false;   // Ring gehoert noch der alten Aufzeichnung
+        return recording_ || boot_phase_;
     }
+    void discardPending();
+    void makeSessionNames();
+    void closeStep(uint32_t now_ms);
     void push(SdRec type, const void* payload, uint8_t len);
     void pushText(SdRec type, const char* text, size_t len);
 

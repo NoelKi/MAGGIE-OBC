@@ -138,6 +138,7 @@ releases the DESCENT lock.
 | `0x10` | TEST_ENTER | PRE_LAUNCH |
 | `0x11` | TEST_EXIT | TEST |
 | `0x12` | STATE_RESET | any |
+| `0x14 0x15` | TIME_SET_HI, TIME_SET_LO (upper/lower 16 bit of the ground station's local time in s since 1970; sent automatically by the server) | ground states, ARMED (ignored from LO on) |
 | `0x20` | FORCE_TARE (arg 0 = both, 1, 2) | ground states, ARMED |
 | `0x30 0x31` | ARM_STOP, ARM_INHIBIT (arg high byte = joint, 0 = all) | ground states, ARMED |
 | `0x35` | ARM_BLINK (joint) | ground states |
@@ -160,15 +161,26 @@ Counterpart on the ground: `MAGGIE_SERVER/app/routes/command.py`.
 | What | Where | Survives |
 |---|---|---|
 | Mission state, flight time, HDRM progress, boot counter | EEPROM emulation in flash (`PersistentState`) | reset, power loss, reflash |
-| Everything (see below) | SD card, CSV files (`SdLogger`) | power loss, except the last ~2 s |
+| Everything (see below), during the experiment only | SD card, CSV files (`SdLogger`) | power loss, except the last ~2 s |
 
 - Layout: `/MAGGIE/<date>/<HHMMSS>_B<boot>/` with `INFO.txt`, `LOG.txt`,
   `EVENTS.csv`, `SYS.csv`, `IMU.csv`, `FORCE_T1.csv`, `FORCE_T2.csv`,
   `MOTOR.csv`, `ARM_JOINTS.csv`, `ARM_MODULE_IMU.csv`, `ARM_POWER.csv`,
   `ARM_RCU_IMU.csv`, `ARM_RAW.csv`, `CAMERA.csv`. `/MAGGIE/LIESMICH.TXT`
   describes every column. Each CSV starts with `t_s` (seconds since boot) and
-  `zustand` (mission state). The date comes from the Teensy RTC, which without
-  a coin cell restarts at the firmware build time after a power loss.
+  `zustand` (mission state).
+- Recording runs only during the experiment: from SODS (without SODS from LO,
+  resp. SOE) until power off or the return to PRE_LAUNCH, and again right
+  after a reboot in flight (new folder, new boot number). On the ground
+  (PRE_LAUNCH, TEST) the card is mounted and checked (`/MAGGIE`,
+  `LIESMICH.TXT`, status READY) but nothing is stored. The day and session
+  folders are created at the start, named after the RTC at that moment.
+- The RTC is set over the uplink (`TIME_SET_HI/LO`, the server sends the
+  ground station's local time every 30 s while the TC port is open; the uplink
+  exists until LO). Without uplink the Teensy RTC is used as is - without a
+  coin cell it restarts at 2019-01-01 after a power loss. `INFO.txt` says which
+  source was used; a correction during recording appears as `UHRZEIT` in
+  `EVENTS.csv`.
 - Content: IMU 100 Hz incl. chip temperature, every force conversion with full
   24-bit counts, both motors at 100 Hz, every valid RCU frame in both
   directions (decoded into joints, module IMU, voltages/temperatures, RCU IMU,

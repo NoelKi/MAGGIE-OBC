@@ -77,6 +77,14 @@ enum class UplinkOpcode : uint8_t {
     /// in ROBOT_ARM sofort, aus = erst, wenn die IMU Schwerelosigkeit misst.
     /// TEST_ENTER schaltet ihn automatisch aus. Gespeichert im EEPROM.
     ARM_FLIGHT_ENABLE = 0x13,
+    /// Uhr des OBC stellen. ARG = obere (HI) bzw. untere (LO) 16 Bit der
+    /// Uhrzeit in s seit 1970 (Ortszeit der Bodenstation, wie beim Flashen).
+    /// Der Server sendet beide von selbst in EINEM RXSM-Telecommand (alle
+    /// TIME_SYNC_S, siehe command.py), HI zuerst; LO stellt die Uhr, wenn HI
+    /// hoechstens 2 s vorher kam. PRE_LAUNCH, TEST, ARMED - ab LO ignoriert.
+    /// Kommt nicht in EVENTS.csv (zu haeufig), nur ein Neustellen (UHRZEIT).
+    TIME_SET_HI = 0x14,
+    TIME_SET_LO = 0x15,
     // 0x1F = frueher ABORT (entfernt, STATE_RESET macht dasselbe) - nicht neu vergeben.
 
     /// Kraftsensor nullen (Zellen muessen frei sein).

@@ -8,6 +8,9 @@
 //    (256 KB) hinweg und nicht waehrend einer Motorfahrt (keine Kartenzugriffe)
 //  - langsame Karte, Schreibfehler, fehlende Karte -> aus, Karte bleibt unberuehrt
 //  - voller Puffer -> Datensaetze werden gezaehlt verworfen, CSV bleibt gueltig
+//  - Aufzeichnung nur zwischen startSession() und stopSession(): am Boden kein
+//    Experimentordner und keine Daten, Ordnername aus der Uhr beim Beginn,
+//    Ende schliesst die Dateien vollstaendig, Neubeginn legt einen neuen Ordner an
 //
 //   tools/sd_sim/run.sh                 # alle Szenarien
 //   SD_SIM_KEEP=1 tools/sd_sim/run.sh   # Kartenordner danach behalten (Pfad wird ausgegeben)
@@ -27,6 +30,7 @@
 #include <string>
 #include <vector>
 #include <dirent.h>
+#include <algorithm>
 
 // ---------------------------------------------------------------------------
 // Stubs
@@ -247,6 +251,7 @@ static void scenarioNormal() {
     { const char* b = "INFO  [System]: Boot-Meldung vor begin()"; sd.pushLogLine(b, strlen(b)); }
     sd.infof("MAGGIE OBC - Start Nr. %u", 42);
     check(sd.begin(42, false), "begin() findet die Karte");
+    sd.startSession();   // wie Neustart im Flug: noch in init(), vor dem ersten service()
     Counts c;
     uint32_t max_fill = 0;
     for (uint32_t ms = 1; ms <= 40000; ms++) {
@@ -314,6 +319,7 @@ static void scenarioSlow(uint32_t delay_us, const char* title) {
     static SdLogger sd;
     sd = SdLogger{};
     sd.begin(1, false);
+    sd.startSession();
     g_card.op_delay_us = delay_us;
     Counts c;
     uint32_t ops_at_fail = 0;
@@ -332,6 +338,7 @@ static void scenarioWriteError() {
     static SdLogger sd;
     sd = SdLogger{};
     sd.begin(1, false);
+    sd.startSession();
     Counts c;
     for (uint32_t ms = 1; ms <= 3000; ms++) tick(sd, ms, c, true);
     g_card.fail_write = true;
@@ -350,6 +357,7 @@ static void scenarioNoCard() {
     static SdLogger sd;
     sd = SdLogger{};
     check(!sd.begin(1, false), "begin() meldet keine Karte");
+    sd.startSession();
     Counts c;
     for (uint32_t ms = 1; ms <= 3000; ms++) tick(sd, ms, c, true);
     check(sd.status() == SdLogStatus::NO_CARD, "Status NO_CARD");
@@ -376,6 +384,7 @@ static void scenarioOverflow() {
     static SdLogger sd;
     sd = SdLogger{};
     sd.begin(7, false);
+    sd.startSession();
     Counts c;
     for (uint32_t ms = 1; ms <= 60000; ms++) tick(sd, ms, c, false);
     check(sd.dropped() > 0, "verworfen gezaehlt: " + std::to_string(sd.dropped()));
@@ -396,6 +405,7 @@ static void scenarioSameSecond() {
         static SdLogger sd;
         sd = SdLogger{};
         sd.begin(5, false);
+        sd.startSession();
         Counts c;
         for (uint32_t ms = 1; ms <= 3000; ms++) tick(sd, ms, c, true);
         check(sd.status() == SdLogStatus::ACTIVE, std::string("Start ") + (run ? "2" : "1") + ": " +
@@ -403,6 +413,96 @@ static void scenarioSameSecond() {
     }
     struct stat st;
     check(stat((root + "/MAGGIE/2026-11-19/094512_B00005_1").c_str(), &st) == 0, "zweiter Ordner mit Suffix _1");
+}
+
+static std::vector<std::string> listDirs(const std::string& dir) {
+    std::vector<std::string> out;
+    DIR* d = opendir(dir.c_str());
+    if (!d) return out;
+    while (dirent* e = readdir(d)) if (e->d_name[0] != '.') out.push_back(e->d_name);
+    closedir(d);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+/// Am Boden nichts, dann zwei Experimente nacheinander (STATE_RESET dazwischen).
+static void scenarioSessions() {
+    printf("\n== Nur im Experiment: Boden 10 s, Experiment 10-20 s, Boden, Experiment 30-35 s ==\n");
+    const std::string root = newCard("sessions");
+    g_us = 0;
+    const unsigned long rtc_saved = g_rtc;
+    static SdLogger sd;
+    sd = SdLogger{};
+    { const char* b = "INFO  [System]: Boot-Meldung (Boden)"; sd.pushLogLine(b, strlen(b)); }
+    check(sd.begin(9, false), "begin() findet die Karte");
+    Counts idle, c1, c2;
+    for (uint32_t ms = 1; ms <= 10000; ms++) tick(sd, ms, idle, true);
+    struct stat st;
+    check(sd.status() == SdLogStatus::READY, "am Boden: Status READY");
+    check(stat((root + "/MAGGIE/LIESMICH.TXT").c_str(), &st) == 0, "am Boden: /MAGGIE und LIESMICH.TXT (Karte geprueft)");
+    check(listDirs(root + "/MAGGIE").size() == 1, "am Boden: kein Tages-/Experimentordner");
+    check(sd.writtenKb() == 0 && sd.fillPercent() == 0 && sd.dropped() == 0, "am Boden: nichts gesammelt, nichts geschrieben");
+    const uint32_t idle_ops = g_card.ops;
+    check(idle_ops <= 6, "am Boden: nur die Pruefung der Karte (" + std::to_string(idle_ops) + " Operationen)");
+
+    // Uplink stellt die Uhr (anderer Tag), dann SODS.
+    g_rtc = 1795773600UL - 10;   // bei t = 10 s: 2026-11-27 10:00:00
+    sd.startSession();
+    for (uint32_t ms = 10001; ms <= 20000; ms++) tick(sd, ms, c1, true);
+    check(sd.status() == SdLogStatus::ACTIVE, "Experiment: Status ACTIVE");
+    sd.stopSession();
+    for (uint32_t ms = 20001; ms <= 30000; ms++) tick(sd, ms, idle, true);
+    check(sd.status() == SdLogStatus::READY, "nach dem Experiment wieder READY");
+    check(sd.fillPercent() == 0, "nach dem Experiment: Puffer leer");
+
+    sd.startSession();
+    for (uint32_t ms = 30001; ms <= 35000; ms++) tick(sd, ms, c2, true);
+    sd.stopSession();
+    for (uint32_t ms = 35001; ms <= 40000; ms++) tick(sd, ms, idle, true);
+    check(sd.status() == SdLogStatus::READY, "zweites Experiment geschlossen");
+    check(sd.dropped() == 0, "kein Datensatz verworfen");
+
+    const auto days = listDirs(root + "/MAGGIE");
+    check(days.size() == 2 && days[0] == "2026-11-27", "Tagesordner aus der Uhr beim Beginn (2026-11-27)");
+    const auto runs = listDirs(root + "/MAGGIE/2026-11-27");
+    check(runs.size() == 2 && runs[0] == "100000_B00009" && runs[1] == "100020_B00009",
+          "zwei Experimentordner 100000_B00009 / 100020_B00009");
+    if (runs.size() == 2) {
+        const std::string a = root + "/MAGGIE/2026-11-27/" + runs[0];
+        const std::string b = root + "/MAGGIE/2026-11-27/" + runs[1];
+        check(csvRows(a + "/IMU.csv", "1. IMU.csv") == c1.imu, "1. Experiment: genau die IMU-Zeilen 10-20 s");
+        check(csvRows(a + "/ARM_RAW.csv", "1. ARM_RAW.csv") == c1.arm_raw, "1. Experiment: ARM_RAW vollstaendig");
+        check(csvRows(a + "/SYS.csv", "1. SYS.csv") == c1.sys, "1. Experiment: SYS vollstaendig");
+        check(csvRows(b + "/IMU.csv", "2. IMU.csv") == c2.imu, "2. Experiment: genau die IMU-Zeilen 30-35 s");
+        check(csvRows(b + "/MOTOR.csv", "2. MOTOR.csv") == c2.motor, "2. Experiment: MOTOR vollstaendig");
+        check(!contains(a + "/LOG.txt", "Boot-Meldung (Boden)"), "Meldungen vom Boden nicht im Experiment");
+        check(contains(a + "/SYS.csv", ",10:00:0"), "SYS: Uhrzeit vom Uplink");
+    }
+    g_rtc = rtc_saved;
+}
+
+/// Ende, bevor alle Dateien offen sind (STATE_RESET direkt nach SODS).
+static void scenarioAbortSetup() {
+    printf("\n== Abbruch waehrend die Dateien angelegt werden ==\n");
+    const std::string root = newCard("abort");
+    g_us = 0;
+    static SdLogger sd;
+    sd = SdLogger{};
+    sd.begin(3, false);
+    Counts c;
+    for (uint32_t ms = 1; ms <= 100; ms++) tick(sd, ms, c, true);
+    sd.startSession();
+    for (uint32_t ms = 101; ms <= 106; ms++) tick(sd, ms, c, true);   // mitten in OPEN
+    sd.stopSession();
+    for (uint32_t ms = 107; ms <= 2000; ms++) tick(sd, ms, c, true);
+    check(sd.status() == SdLogStatus::READY, "wieder READY, keine Fehlermeldung");
+    sd.startSession();
+    Counts c2;
+    for (uint32_t ms = 2001; ms <= 6000; ms++) tick(sd, ms, c2, true);
+    check(sd.status() == SdLogStatus::ACTIVE, "naechstes Experiment laeuft");
+    for (uint32_t ms = 6001; ms <= 10000; ms++) { g_us = ms * 1000ULL; sd.service(ms, true); }
+    const std::string s = root + std::string(sd.sessionPath());
+    check(csvRows(s + "/IMU.csv", "IMU.csv") == c2.imu, "IMU vollstaendig");
 }
 
 int main() {
@@ -415,6 +515,8 @@ int main() {
     scenarioDisabled();
     scenarioOverflow();
     scenarioSameSecond();
+    scenarioSessions();
+    scenarioAbortSetup();
     printf("\n%s - %d Pruefung(en) fehlgeschlagen.\n", g_failed ? "FEHLER" : "ALLES OK", g_failed);
     return g_failed ? 1 : 0;
 }

@@ -99,6 +99,13 @@ Vom Nutzer am 19.11.2026 als "wirklich wichtig" festgelegt:
 
 - **Alles** kommt auf die Karte, unabhaengig vom Downlink, als CSV je
   Subsystem unter `/MAGGIE/<Datum>/<Uhrzeit>_B<Boot>/` (Nutzer, 19.11.2026).
+- Aber **nur im Experiment** (Nutzer, 27.11.2026): Aufzeichnung ab SODS (ohne
+  SODS ab LO bzw. SOE) und nach einem Neustart im Flug, Ende bei Rueckkehr
+  nach PRE_LAUNCH (`System::commitStateChange`). Am Boden (PRE_LAUNCH, TEST)
+  wird nichts gespeichert. Ordner werden erst beim Beginn angelegt.
+- Datum/Uhrzeit kommen vom Uplink (`TIME_SET_HI/LO`, der Server sendet sie
+  selbst alle `TIME_SYNC_S`), nur ohne Uplink von der Teensy-Uhr. Die Quelle
+  steht in `INFO.txt`.
   Neue Messwerte bekommen einen eigenen Datensatz-Typ und eine Spalte bzw.
   Datei, und `LIESMICH.TXT` (Text in `sd_logger.cpp`) wird mitgepflegt.
 - `push*()` darf nie auf die Karte zugreifen; Kartenzugriffe nur in

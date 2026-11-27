@@ -63,6 +63,7 @@ System::~System() {
 
 bool System::init(bool after_watchdog_reset) {
     startup_time = millis();
+    after_watchdog_reset_ = after_watchdog_reset;
     using bootguard::Scope;
     using bootguard::disabled;
 
@@ -124,10 +125,10 @@ bool System::init(bool after_watchdog_reset) {
     bootguard::stage(Stage::NONE);
 
     // Bordspeicher (SD-Karte). Fehlt die Karte, laeuft alles andere
-    // unveraendert weiter. Ordner und Dateien legt der Loop an.
+    // unveraendert weiter. Hier wird sie nur eingebunden - aufgezeichnet wird
+    // erst ab Flugbeginn (startSdSession), Ordner und Dateien legt der Loop an.
     sd_.begin(persist_.bootCount(), disabled(GUARD_OFF_SD));
     bootguard::watchdogFeed();
-    writeSdInfo(after_watchdog_reset);
     if (downlink_ready_) {
         Log.printf("INFO  [System]: Downlink bereit (%lu Baud).\n",
                       static_cast<unsigned long>(rates::DOWNLINK_BAUDRATE));
@@ -286,6 +287,13 @@ bool System::init(bool after_watchdog_reset) {
     state_machine_.init(start, now, elapsed);
     last_state_ = start;
     sd_.setState(static_cast<uint8_t>(start));
+    boot_stored_valid_ = stored_valid;
+    boot_stored_       = stored;
+    boot_start_        = start;
+    boot_elapsed_ms_   = elapsed;
+    // Neustart im Flug: sofort weiter aufzeichnen (neuer Ordner, neue Boot-Nr.).
+    // Noch vor dem ersten service() - so sind auch die Boot-Meldungen drauf.
+    if (!StateMachine::isGround(start)) startSdSession("Neustart im Flug");
     persist_.saveState(static_cast<uint8_t>(start));   // z.B. TEST -> PRE_LAUNCH festhalten
     if (start == MissionState::DESCENT) planDescent(now);   // Motoren wieder blockieren
 
@@ -319,17 +327,6 @@ bool System::init(bool after_watchdog_reset) {
                       force2_ready_   ? "OK" : "FEHLT",
                       rexus_ready_    ? "OK" : "FEHLT");
     }
-    sd_.infof("Startzustand: %s (gespeichert: %s), Flugzeit %lu ms, HDRM-Flags 0x%02X",
-              StateMachine::toString(start),
-              stored_valid ? StateMachine::toString(static_cast<MissionState>(stored)) : "nichts",
-              static_cast<unsigned long>(elapsed), flight_flags_);
-    sd_.infof("Subsysteme: IMU %s, Downlink %s, Motor1 %s, Motor2 %s, Kraft1 %s, Kraft2 %s, "
-              "REXUS %s, Arm-UART %s, Kameras %s",
-              imu_ready_ ? "OK" : "FEHLT", downlink_ready_ ? "OK" : "FEHLT",
-              motor_ready_ ? "OK" : "FEHLT", motor2_ready_ ? "OK" : "FEHLT",
-              force1_ready_ ? "OK" : "FEHLT", force2_ready_ ? "OK" : "FEHLT",
-              rexus_ready_ ? "OK" : "FEHLT", arm_ready_ ? "OK" : "FEHLT",
-              cam_ready_ ? "OK" : "FEHLT");
     bootguard::stage(Stage::NONE);
     return true;
 }
@@ -352,21 +349,50 @@ void System::logBootGuard() {
     }
 }
 
-void System::writeSdInfo(bool after_watchdog_reset) {
+void System::startSdSession(const char* trigger) {
+    sd_.startSession();
+    writeSdInfo(trigger);
+    char clock[24];
+    SdLogger::formatClock(rtc_get(), clock, sizeof(clock));
+    Log.printf("INFO  [System]: SD-Aufzeichnung ab %s, Uhrzeit %s (%s).\n", trigger, clock,
+               time_from_uplink_ ? "per Uplink gestellt" : "Teensy-Uhr, kein Uplink-Zeitsignal");
+}
+
+void System::writeSdInfo(const char* trigger) {
     const uint32_t t = rtc_get();
-    const uint32_t sec = t % 86400;
+    char clock[24];
+    SdLogger::formatClock(t, clock, sizeof(clock));
     sd_.infof("MAGGIE OBC - Start Nr. %lu", static_cast<unsigned long>(persist_.bootCount()));
     sd_.infof("Firmware-Build: %s %s", __DATE__, __TIME__);
-    sd_.infof("Teensy-Uhr beim Start: Unix %lu, %02lu:%02lu:%02lu (ohne Knopfzelle evtl. falsch)",
-              static_cast<unsigned long>(t), static_cast<unsigned long>(sec / 3600),
-              static_cast<unsigned long>((sec / 60) % 60), static_cast<unsigned long>(sec % 60));
-    sd_.infof("Reset-Grund: %s", after_watchdog_reset ? "WATCHDOG" : "Einschalten / Flashen / Reset-Taste");
-    if (after_watchdog_reset) {
+    sd_.infof("Aufzeichnung ab: %s (Zustand %s, %lu s nach dem Boot)", trigger,
+              StateMachine::toString(state_machine_.getState()),
+              static_cast<unsigned long>((millis() - startup_time) / 1000));
+    sd_.infof("Uhrzeit bei Beginn: %s (Unix %lu)", clock, static_cast<unsigned long>(t));
+    if (time_from_uplink_) {
+        sd_.infof("Quelle der Uhrzeit: Uplink (Bodenstation, Ortszeit), zuletzt bestaetigt vor %lu s",
+                  static_cast<unsigned long>((millis() - time_sync_ms_) / 1000));
+    } else {
+        sd_.infof("Quelle der Uhrzeit: Teensy-Uhr - seit diesem Start kein Zeitsignal per Uplink "
+                  "(ohne Knopfzelle nach einem Stromausfall evtl. falsch)");
+    }
+    sd_.infof("Reset-Grund: %s", after_watchdog_reset_ ? "WATCHDOG" : "Einschalten / Flashen / Reset-Taste");
+    if (after_watchdog_reset_) {
         sd_.infof("Haenger in: %s, Watchdog-Resets in Folge: %u%s",
                   bootguard::stageName(bootguard::culprit()), bootguard::resetsInRow(),
                   bootguard::minimalMode() ? " -> MINIMALMODUS" : "");
     }
     sd_.infof("Fuer diesen Start abgeschaltet (Boot-Guard): 0x%02X", bootguard::disabledMask());
+    sd_.infof("Startzustand nach dem Boot: %s (gespeichert: %s), Flugzeit %lu ms, HDRM-Flags 0x%02X",
+              StateMachine::toString(boot_start_),
+              boot_stored_valid_ ? StateMachine::toString(static_cast<MissionState>(boot_stored_)) : "nichts",
+              static_cast<unsigned long>(boot_elapsed_ms_), flight_flags_);
+    sd_.infof("Subsysteme: IMU %s, Downlink %s, Motor1 %s, Motor2 %s, Kraft1 %s, Kraft2 %s, "
+              "REXUS %s, Arm-UART %s, Kameras %s",
+              imu_ready_ ? "OK" : "FEHLT", downlink_ready_ ? "OK" : "FEHLT",
+              motor_ready_ ? "OK" : "FEHLT", motor2_ready_ ? "OK" : "FEHLT",
+              force1_ready_ ? "OK" : "FEHLT", force2_ready_ ? "OK" : "FEHLT",
+              rexus_ready_ ? "OK" : "FEHLT", arm_ready_ ? "OK" : "FEHLT",
+              cam_ready_ ? "OK" : "FEHLT");
     sd_.infof("Spalten und Einheiten: /MAGGIE/LIESMICH.TXT");
 }
 
@@ -770,7 +796,10 @@ void System::sendStatusFrame(uint32_t now_ms) {
 
     uint8_t live = 0;
     if (arm_ && arm_ready_ && arm_->linkAlive(now_ms))  live |= DL_LIVE_ARM_LINK;
-    if (sd_.status() == SdLogStatus::ACTIVE)           live |= DL_LIVE_SD;
+    // SD "ok" = Karte geprueft und bereit oder schreibt. Am Boden steht sie
+    // auf READY (aufgezeichnet wird erst ab SODS) - das ist kein Fehler.
+    if (sd_.status() == SdLogStatus::ACTIVE || sd_.status() == SdLogStatus::READY ||
+        sd_.status() == SdLogStatus::SETUP)            live |= DL_LIVE_SD;
     if (arm_flight_enabled_)                           live |= DL_LIVE_FLIGHT_SW;
     if (bootguard::minimalMode())                      live |= DL_LIVE_MINIMAL;
     if (cam_ && cam_ready_) {
@@ -1112,9 +1141,23 @@ void System::commitStateChange(uint32_t now_ms) {
     if (current == previous) return;
 
     sd_.setState(static_cast<uint8_t>(current));
+
+    // SD-Aufzeichnung nur im Experiment: ab Flugbeginn (SODS, ohne SODS LO,
+    // ohne beides SOE) bis zur Rueckkehr nach PRE_LAUNCH. Vor onStateChanged,
+    // damit dessen Meldungen schon in der neuen Aufzeichnung stehen.
+    if (StateMachine::isGround(previous) && !StateMachine::isGround(current)) {
+        startSdSession(current == MissionState::ARMED  ? "SODS" :
+                       current == MissionState::ASCENT ? "LO (ohne SODS)" : "SOE (ohne SODS/LO)");
+    }
+
     onStateChanged(previous, current, now_ms);
     last_state_ = current;
     reportChange(previous, now_ms);
+
+    // Erst nach dem Ereignis "-> PRE_LAUNCH" schliessen - es gehoert noch dazu.
+    if (current == MissionState::PRE_LAUNCH && !StateMachine::isGround(previous)) {
+        sd_.stopSession();
+    }
 }
 
 void System::reportChange(MissionState previous, uint32_t now_ms) {
@@ -1663,6 +1706,14 @@ void System::handleUplink(uint32_t now_ms) {
     UplinkCommand cmd;
     while (uplink_->poll(cmd)) {
         const UplinkOpcode op = static_cast<UplinkOpcode>(cmd.opcode);
+
+        // Uhrzeit kommt periodisch vom Server - eigener Weg ohne EVENTS-Zeile
+        // und ohne Warnung im Flug (siehe handleTimeSync).
+        if (op == UplinkOpcode::TIME_SET_HI || op == UplinkOpcode::TIME_SET_LO) {
+            handleTimeSync(cmd, now_ms);
+            continue;
+        }
+
         const bool allowed = commandAllowed(op);
         sd_.pushTelecommand(cmd.opcode, static_cast<int16_t>(cmd.arg), allowed);
 
@@ -1804,6 +1855,49 @@ void System::handleUplink(uint32_t now_ms) {
             Log.printf("WARN  [System]: Unbekanntes Telecommand 0x%02X ignoriert.\n",
                           cmd.opcode);
         }
+    }
+}
+
+void System::handleTimeSync(const UplinkCommand& cmd, uint32_t now_ms) {
+    // Ab LO bleibt die Uhr, wie sie ist (dann gibt es auch keinen Uplink mehr).
+    const MissionState state = state_machine_.getState();
+    if (!StateMachine::isGround(state) && state != MissionState::ARMED) return;
+
+    const uint16_t v = static_cast<uint16_t>(cmd.arg);
+    if (static_cast<UplinkOpcode>(cmd.opcode) == UplinkOpcode::TIME_SET_HI) {
+        time_hi_       = v;
+        time_hi_ms_    = now_ms;
+        time_hi_valid_ = true;
+        return;
+    }
+    if (!time_hi_valid_ || now_ms - time_hi_ms_ > TIME_PAIR_MS) {
+        Log.println("WARN  [System]: TIME_SET_LO ohne passendes TIME_SET_HI - ignoriert.");
+        return;
+    }
+    time_hi_valid_ = false;
+
+    const uint32_t t = (static_cast<uint32_t>(time_hi_) << 16) | v;
+    if (t < TIME_MIN_VALID) {
+        Log.printf("WARN  [System]: Uhrzeit per Uplink unplausibel (Unix %lu) - ignoriert.\n",
+                   static_cast<unsigned long>(t));
+        return;
+    }
+    const int32_t jump = static_cast<int32_t>(t - static_cast<uint32_t>(rtc_get()));
+    const bool first = !time_from_uplink_;
+    time_from_uplink_ = true;
+    time_sync_ms_     = now_ms;
+
+    char clock[24];
+    SdLogger::formatClock(t, clock, sizeof(clock));
+    if (jump > -TIME_TOLERANCE_S && jump < TIME_TOLERANCE_S) {
+        if (first) Log.printf("INFO  [System]: Uhr stimmt mit dem Uplink ueberein (%s).\n", clock);
+        return;
+    }
+    rtc_set(t);
+    Log.printf("INFO  [System]: Uhr per Uplink gestellt: %s (Sprung %+ld s).\n", clock,
+               static_cast<long>(jump));
+    if (sd_.recording()) {
+        sd_.eventf("UHRZEIT", "per Uplink gestellt auf %s, Sprung %+ld s", clock, static_cast<long>(jump));
     }
 }
 

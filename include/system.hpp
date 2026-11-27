@@ -84,6 +84,23 @@ private:
     PersistentState persist_;                           ///< Zustand + Boot-Zaehler (EEPROM)
     SdLogger sd_;                                       ///< Bordspeicher (SD-Karte)
 
+    // Fuer INFO.txt - geschrieben erst bei Beginn der Aufzeichnung.
+    bool         after_watchdog_reset_ = false;
+    bool         boot_stored_valid_    = false;
+    uint8_t      boot_stored_          = 0;
+    MissionState boot_start_           = MissionState::PRE_LAUNCH;
+    uint32_t     boot_elapsed_ms_      = 0;
+
+    // Uhrzeit ueber den Uplink (TIME_SET_HI/LO). Ohne sie gilt die Teensy-Uhr.
+    uint16_t time_hi_          = 0;
+    uint32_t time_hi_ms_       = 0;
+    bool     time_hi_valid_    = false;
+    bool     time_from_uplink_ = false;   ///< seit diesem Start per Uplink bestaetigt
+    uint32_t time_sync_ms_     = 0;       ///< millis() der letzten Bestaetigung
+    static constexpr uint32_t TIME_PAIR_MS      = 2000;         ///< HI -> LO hoechstens
+    static constexpr uint32_t TIME_MIN_VALID    = 1767225600UL; ///< 2026-01-01, frueher = Unsinn
+    static constexpr int32_t  TIME_TOLERANCE_S  = 2;            ///< darunter nicht neu stellen
+
     // -----------------------------------------------------------------------
     // Zustandsmaschine
     // -----------------------------------------------------------------------
@@ -273,8 +290,12 @@ private:
     uint8_t cameraFlags(uint8_t cam, uint32_t now_ms) const;
     /// Nach einem Watchdog-Reset: Schuldigen und Abgeschaltetes melden.
     void logBootGuard();
-    /// Kopf von INFO.txt (Boot-Nr., Firmware, Reset-Grund).
-    void writeSdInfo(bool after_watchdog_reset);
+    /// SD-Aufzeichnung beginnen (Flugbeginn, Neustart im Flug) + INFO.txt.
+    void startSdSession(const char* trigger);
+    /// INFO.txt: Boot-Nr., Firmware, Reset-Grund, Ausloeser, Uhrzeit + Quelle.
+    void writeSdInfo(const char* trigger);
+    /// TIME_SET_HI/LO: Teensy-Uhr aus dem Uplink stellen.
+    void handleTimeSync(const UplinkCommand& cmd, uint32_t now_ms);
     void handleStateMachine(uint32_t now_ms);
     /// Zustandswechsel seit dem letzten Aufruf uebernehmen (Speichern,
     /// Motoren, Meldung). Aus Telecommands UND aus update().

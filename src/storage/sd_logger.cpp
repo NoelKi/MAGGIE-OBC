@@ -53,22 +53,28 @@ static const char README_TEXT[] =
 "===================\r\n"
 "\r\n"
 "Aufbau:  /MAGGIE/<Datum>/<Uhrzeit>_B<Boot-Nr>/\r\n"
-"  Ein Ordner pro Tag, darin ein Ordner pro Start des OBC.\r\n"
-"  Das Datum kommt von der Teensy-Uhr. Ohne Knopfzelle steht sie nach einem\r\n"
-"  Stromausfall auf 2019-01-01 (nur nach dem Flashen stimmt sie) - dann ist der Tag\r\n"
-"  falsch. Die Boot-Nummer zaehlt jeden Start und ist eindeutig.\r\n"
+"  Ein Ordner pro Tag, darin ein Ordner pro Experiment. Aufgezeichnet wird\r\n"
+"  NUR im Experiment: ab SODS (ohne SODS ab LO bzw. SOE) bis Strom aus oder\r\n"
+"  zurueck nach PRE_LAUNCH. Am Boden (PRE_LAUNCH, TEST) wird nichts gespeichert.\r\n"
+"  Ein Neustart im Flug legt einen neuen Ordner an (neue Boot-Nr.).\r\n"
+"  Datum/Uhrzeit = Moment des Experimentbeginns. Die Bodenstation stellt die\r\n"
+"  Uhr ueber den Uplink (bis LO). Ohne Uplink gilt die Teensy-Uhr - ohne\r\n"
+"  Knopfzelle nach einem Stromausfall 2019-01-01, dann ist der Tag falsch.\r\n"
+"  Welche Quelle galt, steht in INFO.txt. Die Boot-Nummer ist eindeutig.\r\n"
 "\r\n"
 "Alle CSV-Dateien: Komma als Trenner, Punkt als Dezimalzeichen.\r\n"
 "  Excel: Daten > Aus Text/CSV.  Python: pandas.read_csv(datei).\r\n"
-"  Spalte t_s = Sekunden seit Start des OBC (ms genau) - in ALLEN Dateien\r\n"
+"  Spalte t_s = Sekunden seit Start (Boot) des OBC (ms genau) - in ALLEN Dateien\r\n"
 "  gleich, damit lassen sich die Dateien zeitlich uebereinanderlegen.\r\n"
 "  Spalte zustand = Missionszustand in dem Moment (PRE_LAUNCH, TEST, ...).\r\n"
 "\r\n"
-"Dateien eines Starts:\r\n"
-"  INFO.txt        Boot-Nr., Firmware-Stand, Reset-Grund, Uhrzeit beim Start\r\n"
+"Dateien eines Experiments:\r\n"
+"  INFO.txt        Boot-Nr., Firmware-Stand, Reset-Grund, Ausloeser (SODS/LO/...),\r\n"
+"                  Uhrzeit und ihre Quelle (Uplink oder Teensy-Uhr)\r\n"
 "  LOG.txt         alle Meldungen wie im seriellen Monitor, mit Zeit\r\n"
 "  EVENTS.csv      Zeitleiste: Zustandswechsel, REXUS-Signale, jedes\r\n"
-"                  Telecommand (angenommen/abgewiesen), Warnungen, Arm-Ereignisse\r\n"
+"                  Telecommand (angenommen/abgewiesen), Warnungen, Arm-Ereignisse,\r\n"
+"                  UHRZEIT = Uhr per Uplink neu gestellt (Spalte uhrzeit springt)\r\n"
 "  SYS.csv         1x pro Sekunde: Ueberblick ueber alle Subsysteme, Uplink,\r\n"
 "                  Arm-Link, Kameras, SD-Puffer, Loop-Dauer und die seit dem\r\n"
 "                  Start im Downlink verworfenen Frames je Stufe (Status /\r\n"
@@ -189,6 +195,8 @@ const char* opcodeName(uint8_t op) {
         case UplinkOpcode::TEST_EXIT:        return "TEST_EXIT";
         case UplinkOpcode::STATE_RESET:      return "STATE_RESET";
         case UplinkOpcode::ARM_FLIGHT_ENABLE: return "ARM_FLIGHT_ENABLE";
+        case UplinkOpcode::TIME_SET_HI:      return "TIME_SET_HI";
+        case UplinkOpcode::TIME_SET_LO:      return "TIME_SET_LO";
         case UplinkOpcode::FORCE_TARE:       return "FORCE_TARE";
         case UplinkOpcode::ARM_STOP:         return "ARM_STOP";
         case UplinkOpcode::ARM_INHIBIT:      return "ARM_INHIBIT";
@@ -291,7 +299,27 @@ bool SdLogger::begin(uint32_t boot_count, bool disabled) {
         return false;
     }
 
-    // Ordnernamen aus der Teensy-Uhr.
+    // Ordner /MAGGIE und LIESMICH.TXT legt service() gleich an (prueft die
+    // Karte schon am Boden). Tages- und Experimentordner erst bei startSession().
+    status_ = SdLogStatus::SETUP;
+    setup_  = Setup::ROOT;
+    Log.println("INFO  [SdLogger]: SD-Karte gefunden - Aufzeichnung startet mit dem Experiment "
+                "(SODS, sonst LO).");
+    return true;
+}
+
+void SdLogger::formatClock(uint32_t unix_s, char* out, size_t n) {
+    int y; unsigned mo, d;
+    civil(unix_s, y, mo, d);
+    const uint32_t sec = unix_s % 86400;
+    snprintf(out, n, "%04d-%02u-%02u %02lu:%02lu:%02lu", y, mo, d,
+             static_cast<unsigned long>(sec / 3600), static_cast<unsigned long>((sec / 60) % 60),
+             static_cast<unsigned long>(sec % 60));
+}
+
+void SdLogger::makeSessionNames() {
+    // Ordnernamen aus der Teensy-Uhr - im Moment des Anlegens. Vorher hat der
+    // Uplink sie gestellt (TIME_SET_HI/LO), sofern es ihn gab.
     const uint32_t now_s = rtc_get();
     int y; unsigned mo, d;
     civil(now_s, y, mo, d);
@@ -300,12 +328,23 @@ bool SdLogger::begin(uint32_t boot_count, bool disabled) {
     snprintf(session_, sizeof(session_), "%s/%02lu%02lu%02lu_B%05lu", date_dir_,
              static_cast<unsigned long>(sec / 3600), static_cast<unsigned long>((sec / 60) % 60),
              static_cast<unsigned long>(sec % 60), static_cast<unsigned long>(boot_count_));
+}
 
-    addHeaders();
-    status_ = SdLogStatus::SETUP;
-    setup_  = Setup::ROOT;
-    Log.printf("INFO  [SdLogger]: SD-Karte gefunden, Ordner %s wird angelegt.\n", session_);
-    return true;
+void SdLogger::startSession() {
+    if (recording_) return;
+    recording_ = true;
+    Log.println("INFO  [SdLogger]: Experiment beginnt - Aufzeichnung startet.");
+}
+
+void SdLogger::stopSession() {
+    if (!recording_) return;
+    recording_ = false;
+    Log.println("INFO  [SdLogger]: Zurueck am Boden - Aufzeichnung endet, Dateien werden geschlossen.");
+}
+
+void SdLogger::discardPending() {
+    head_ = tail_ = 0;
+    for (uint8_t f = 0; f < F_COUNT; f++) tlen_[f] = 0;
 }
 
 void SdLogger::addHeaders() {
@@ -721,13 +760,61 @@ void SdLogger::service(uint32_t now_ms, bool io_allowed) {
         return;
     }
     if (status_ == SdLogStatus::BUFFERING) return;   // begin() noch nicht gelaufen
+    boot_phase_ = false;
 
-    formatPending();
+    // Aufzeichnung beendet (oder abgebrochen, bevor alle Dateien offen waren).
+    const bool open_session = setup_ == Setup::DATE || setup_ == Setup::SESSION ||
+                              setup_ == Setup::OPEN || setup_ == Setup::RUN;
+    if (!recording_ && open_session) {
+        draining_ = setup_ == Setup::RUN;
+        setup_ = Setup::CLOSE;
+    }
+    // Ausserhalb einer Aufzeichnung wird nichts gespeichert.
+    if (setup_ == Setup::CLOSE ? !draining_ : !recording_) discardPending();
+
+    // In Text erst, wenn die Kopfzeilen vorn im Puffer stehen (ab DATE) - bis
+    // dahin warten die Datensaetze im Ring (Neustart im Flug: Boot-Meldungen).
+    if (open_session || setup_ == Setup::CLOSE) formatPending();
     if (!io_allowed) return;
 
     bootguard::Scope guard(Stage::LOOP_SD);
-    if (setup_ != Setup::RUN) setupStep(now_ms);
-    else                      runStep(now_ms);
+    switch (setup_) {
+        case Setup::IDLE:
+            if (!recording_) return;
+            makeSessionNames();
+            addHeaders();
+            setup_  = Setup::DATE;
+            status_ = SdLogStatus::SETUP;
+            Log.printf("INFO  [SdLogger]: Ordner %s wird angelegt.\n", session_);
+            return;
+        case Setup::RUN:   runStep(now_ms);   return;
+        case Setup::CLOSE: closeStep(now_ms); return;
+        default:           setupStep(now_ms); return;
+    }
+}
+
+void SdLogger::closeStep(uint32_t now_ms) {
+    // Hoechstens eine Kartenoperation je Aufruf, wie im Betrieb.
+    if (draining_) {
+        if (head_ != tail_) { runStep(now_ms); return; }   // Ring leert formatPending()
+        for (uint8_t f = 0; f < F_COUNT; f++) {
+            if (files_[f] && tlen_[f] > 0) { writeFile(f, tlen_[f], now_ms); return; }
+        }
+    }
+    for (uint8_t f = 0; f < F_COUNT; f++) {
+        if (!files_[f]) continue;
+        const uint32_t t0 = micros();
+        files_[f].close();   // schreibt den Rest und den Verzeichniseintrag
+        checkDuration(t0, now_ms, FILE_NAMES[f]);
+        return;
+    }
+    discardPending();
+    for (uint8_t f = 0; f < F_COUNT; f++) dirty_[f] = false;
+    draining_ = false;
+    setup_  = Setup::IDLE;
+    status_ = SdLogStatus::READY;
+    Log.printf("INFO  [SdLogger]: Aufzeichnung %s geschlossen (%lu KB).\n", session_,
+               static_cast<unsigned long>(writtenKb()));
 }
 
 bool SdLogger::checkDuration(uint32_t start_us, uint32_t now_ms, const char* what) {
@@ -776,7 +863,10 @@ void SdLogger::setupStep(uint32_t now_ms) {
                 f.close();
                 if (w != n) { fail(SdLogFail::README, "LIESMICH.TXT"); return; }
             }
-            if (checkDuration(t0, now_ms, "LIESMICH.TXT")) setup_ = Setup::DATE;
+            if (checkDuration(t0, now_ms, "LIESMICH.TXT")) {
+                setup_  = Setup::IDLE;   // Karte geprueft - wartet auf startSession()
+                status_ = SdLogStatus::READY;
+            }
             return;
         }
 
@@ -815,7 +905,9 @@ void SdLogger::setupStep(uint32_t now_ms) {
             return;
         }
 
+        case Setup::IDLE:
         case Setup::RUN:
+        case Setup::CLOSE:
             return;
     }
 }

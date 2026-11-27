@@ -216,7 +216,9 @@ void ArmFlightPlayer::monitor(ArmLink& arm, uint32_t now_ms, int32_t ref, bool t
             track_err_since_[k] = 0;
             continue;
         }
-        const float err = fabsf(uradToDeg(j->angle_urad - target(ref, k)));
+        // Gegen den Bahnpunkt zum Zeitpunkt der Meldung - ein alter Winkel
+        // ist kein Rueckstand (siehe Dateikopf).
+        const float err = fabsf(uradToDeg(j->angle_urad - target(stepAt(j->state_ms, ref), k)));
         if (err > max_err_deg_) max_err_deg_ = err;
         if (err > TRACK_ERR_DEG) {
             lag |= bit;
@@ -301,7 +303,31 @@ uint16_t ArmFlightPlayer::bestResumeStep(ArmLink& arm, uint32_t now_ms) const {
     return best;
 }
 
+void ArmFlightPlayer::noteStep(uint16_t step, uint32_t now_ms) {
+    if (hist_len_) {
+        const HistEntry& last_e = hist_[(hist_head_ + HISTORY - 1) % HISTORY];
+        if (last_e.step == step) return;   // nur Wechsel merken
+    }
+    hist_[hist_head_] = {now_ms, step};
+    hist_head_ = static_cast<uint8_t>((hist_head_ + 1) % HISTORY);
+    if (hist_len_ < HISTORY) hist_len_++;
+}
+
+int32_t ArmFlightPlayer::stepAt(uint32_t t_ms, int32_t fallback) const {
+    if (!hist_len_) return fallback;
+    // Vom neuesten Eintrag rueckwaerts: der erste, der nicht nach t_ms liegt.
+    // Vorzeichenbehaftet (state_ms kann 1 ms nach now liegen, siehe fresh()).
+    for (uint8_t i = 0; i < hist_len_; i++) {
+        const HistEntry& e = hist_[(hist_head_ + HISTORY - 1 - i) % HISTORY];
+        if (static_cast<int32_t>(t_ms - e.ms) >= 0) return e.step;
+    }
+    return hist_[(hist_head_ + HISTORY - hist_len_) % HISTORY].step;   // aelter als der Verlauf
+}
+
 void ArmFlightPlayer::enterRun(uint16_t step, uint32_t now_ms) {
+    hist_len_       = 0;
+    hist_head_      = 0;
+    noteStep(step, now_ms);
     base_step_      = step;
     step_           = step;
     progress_ms_    = 0;
@@ -389,6 +415,7 @@ void ArmFlightPlayer::update(ArmLink& arm, uint32_t now_ms) {
             const uint32_t s32 = base_step_ + progress_ms_ / t_.dt_ms;
             const uint16_t s   = static_cast<uint16_t>(s32 > last() ? last() : s32);
             step_ = s;
+            noteStep(s, now_ms);
             monitor(arm, now_ms, s, /*track=*/true);
             retryRelease(arm, now_ms);
             logProgress(arm, now_ms);

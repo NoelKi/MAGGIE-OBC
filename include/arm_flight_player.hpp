@@ -24,6 +24,11 @@
  *     PAUSE_BUDGET_MS pro Flug, danach laeuft die Zeit ohne Warten weiter
  *     (ein klemmendes Gelenk darf nicht die ganze Bahn anhalten). Ein stummes
  *     Gelenk haelt nichts auf - ueber seine Lage weiss der OBC nichts.
+ *   - Schleppfehler = gemeldeter Winkel gegen den Bahnpunkt ZUM ZEITPUNKT der
+ *     Meldung (Verlauf der letzten HISTORY Schritte), nicht gegen den von
+ *     jetzt. Sonst taeuscht ein alter Winkel einen Schleppfehler vor: Am
+ *     27.11.2026 kamen nur ~14 % der Winkel an (Luecken 0,5..4,6 s), bei
+ *     10 Grad/s sah ein 0,5 s alter Winkel schon wie 5 Grad Rueckstand aus.
  *   - Neustart des OBC: Fortsetzen am zuletzt gesicherten Punkt, nicht am
  *     Punkt der aktuellen Flugzeit (siehe resume()).
  *
@@ -164,6 +169,18 @@ private:
     uint8_t  fault_sticky_ = 0;
     uint8_t  fault_live_   = 0;
     uint32_t track_err_since_[ARM_MAX_JOINTS] = {};
+
+    /// Verlauf der Bahn in RUN: wann welcher Schritt galt (Ring, neuester
+    /// zuletzt). Reicht weiter zurueck als STATE_TIMEOUT_MS - aeltere Winkel
+    /// gelten ohnehin als stumm.
+    static constexpr uint8_t HISTORY = 32;
+    struct HistEntry { uint32_t ms; uint16_t step; };
+    HistEntry hist_[HISTORY] = {};
+    uint8_t   hist_head_ = 0;   ///< naechster Platz
+    uint8_t   hist_len_  = 0;
+    void      noteStep(uint16_t step, uint32_t now_ms);
+    /// Schritt, der zum Zeitpunkt t_ms galt (fallback, wenn kein Verlauf).
+    int32_t   stepAt(uint32_t t_ms, int32_t fallback) const;
     uint32_t last_release_ms_ = 0;
     uint16_t tx_skips_     = 0;
     uint32_t last_log_ms_  = 0;

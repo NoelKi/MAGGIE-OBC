@@ -71,6 +71,10 @@ public:
     double tx_pending  = 0;          // Bytes noch nicht ueber die Leitung
     int    tx_overflow = 0;          // Frames, die nicht mehr passten (darf nie passieren)
     uint32_t state_period_ms = 50;
+    /// Anteil der JOINT_STATE-Frames, die heil ankommen (Rest: abgeschnitten
+    /// nach 4..12 Bytes, wie die RCU am 27.11.2026 - dort ~14 % bei 10 Hz).
+    double   state_ok_ratio  = 1.0;
+    uint32_t rng = 12345;
 
     // Zielrunde des laufenden Loops: Node -> MOVE_ABS-Ziel
     std::map<uint8_t, int32_t> burst;
@@ -174,6 +178,12 @@ private:
         }
     }
 
+    bool lucky() {
+        if (state_ok_ratio >= 1.0) return true;
+        rng = rng * 1103515245u + 12345u;
+        return ((rng >> 8) & 0xFFFF) / 65536.0 < state_ok_ratio;
+    }
+
     void sendJointState(uint8_t node, const SimJoint& j) {
         uint8_t f[13];
         f[0] = 0xAA; f[1] = node; f[2] = 0x14; f[3] = 0;
@@ -182,6 +192,10 @@ private:
         for (int i = 0; i < 4; i++) f[5 + i] = static_cast<uint8_t>(a >> (8 * i));
         const uint32_t crc = ArmLink::crc32(f, 9);
         for (int i = 0; i < 4; i++) f[9 + i] = static_cast<uint8_t>(crc >> (8 * i));
+        if (!lucky()) {   // abgeschnitten: Kopf + ein Teil, das naechste Frame folgt direkt
+            rx_.insert(rx_.end(), f, f + 4 + (rng >> 4) % 9);
+            return;
+        }
         rx_.insert(rx_.end(), f, f + 13);
     }
 };
@@ -612,6 +626,31 @@ int main() {
         report(sc.name.c_str(), r);
         commonChecks(r, 1.0);
         check(r.done_ms < 60000, "wiederholtes Stueck kostet hoechstens ~10 s");
+    }
+    {
+        // Bodentest 27.11.2026: RCU sendet 10 Hz je Gelenk, nur ~14 % kommen
+        // heil an - Winkel sind oft 0,5..1,5 s alt. Das darf keinen
+        // Schleppfehler vortaeuschen (kein grundloses Warten).
+        Scenario sc{"Verlustreiche RCU: 10 Hz, nur 14 % der Winkel kommen an"};
+        sc.setup = [](SimRcu& rcu) { rcu.state_period_ms = 100; rcu.state_ok_ratio = 0.14; };
+        Result r = run(o, sc);
+        report(sc.name.c_str(), r);
+        printf("    Wartezeit verbraucht: %u ms\n", r.pause_used_ms);
+        commonChecks(r, 1.0);
+        check(r.pause_used_ms <= 500, "alte Winkel loesen kein Warten aus (<= 0,5 s)");
+        check(r.max_err_deg <= 4.0f, "gemessener Schleppfehler realistisch (<= 4 Grad)");
+    }
+    {
+        // ... aber ein wirklich haengendes Gelenk wird trotzdem erkannt.
+        Scenario sc{"Verlustreiche RCU + Node 2 startet neu (t = 15 s)"};
+        sc.setup = [](SimRcu& rcu) { rcu.state_period_ms = 100; rcu.state_ok_ratio = 0.14; };
+        sc.during = [](SimRcu& rcu, uint32_t rel) { if (rel == 15000) rcu.resetJoint(2); };
+        Result r = run(o, sc);
+        report(sc.name.c_str(), r);
+        check(r.done, "Bahn bis zum Ende abgefahren (DONE)");
+        check(r.off_path_bursts == 0 && r.partial_bursts == 0, "Ziele immer auf der Bahn, alle Gelenke");
+        check(r.fault_sticky & 0x02, "Node 2 (Bit 1) trotz Verlusten als Problem erkannt");
+        check(r.final_dev_deg <= ArmFlightPlayer::DONE_TOL_DEG, "Ende in der Verstaupose");
     }
     {
         Scenario sc{"SD-Haenger: alle 2 s steht der Loop 250 ms"};

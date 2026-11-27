@@ -139,7 +139,7 @@ Vom Nutzer am 19.11.2026: "es MUSS sich oeffnen".
 
 - Jedes HDRM wird so oft angefahren, bis es offen ist
   (`System::updateHdrm`). "Offen" = mindestens `HDRM_OPEN_MIN_DEG` (140 Grad)
-  in Oeffnungsrichtung, nicht die vollen 165 - ein paar Grad zu wenig duerfen
+  in Oeffnungsrichtung, nicht die vollen 180 - ein paar Grad zu wenig duerfen
   den Arm nicht blockieren (Nutzer). Wiederholt wird nach jedem Fehlversuch mit Wackeln im
   Getriebespiel (`MotorHAL::wiggle`). Schliessen in DESCENT genauso.
 - Der Arm faehrt erst, wenn BEIDE offen sind (`FLIGHT_HDRM_OPEN_OK`).

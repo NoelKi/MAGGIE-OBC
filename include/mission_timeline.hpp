@@ -25,8 +25,9 @@
  * gesichert und nach einem Neustart fortgesetzt (siehe System::init). Die
  * Sequenz laeuft danach also hoechstens ~1 s plus Ausfalldauer verspaetet weiter.
  *
- * Gegenstueck am Boden: Die HDRM-Winkel entsprechen den Knoepfen
- * "HDRM Open/Close" im Testmodus der GUI (HALF_TURN_DEG in telecommand.ts).
+ * Gegenstueck am Boden: Die HDRM-Winkel muessen den Knoepfen "HDRM Open/Close"
+ * im Testmodus der GUI entsprechen (HALF_TURN_DEG = 180 in telecommand.ts) -
+ * beide zusammen aendern. Bis 27.11.2026 stand hier 165, die GUI drehte 180.
  */
 namespace timeline {
 
@@ -48,8 +49,9 @@ constexpr uint32_t DESCENT_AT_MS = 115000;
 constexpr uint32_t MICROGRAVITY_END_MS = 120000;
 
 /// Relative Drehwinkel der HDRM-Fahrten (MOTOR_TURN, wie im Testmodus).
-constexpr int16_t HDRM_OPEN_DEG  = -165;
-constexpr int16_t HDRM_CLOSE_DEG = +165;
+/// 180 Grad wie der Knopf im Testmodus (Nutzer, 27.11.2026).
+constexpr int16_t HDRM_OPEN_DEG  = -180;
+constexpr int16_t HDRM_CLOSE_DEG = +180;
 
 /// Ab so viel Grad in Oeffnungsrichtung gilt ein HDRM als OFFEN - auch wenn es
 /// vor den vollen HDRM_OPEN_DEG stehen bleibt (Nutzer, 19.11.2026: "wegen 10

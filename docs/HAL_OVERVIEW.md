@@ -103,7 +103,7 @@ STATE_RESET is accepted in **every** state. It is a test tool: there is no
 uplink after launch. It stops both motors, cancels scheduled HDRM moves and
 releases the DESCENT lock.
 
-- HDRM moves use the same code as `MOTOR_TURN` in TEST (±165° relative).
+- HDRM moves use the same code as `MOTOR_TURN` in TEST (±180° relative, like the GUI buttons).
 - At power-on the motor pins are LOW (DRV8871 coasts, mechanical lock holds).
 - **REXUS signals are ground truth.** A later signal implies the earlier ones:
   LO goes to ASCENT and SOE to EXPERIMENT from every ground state (PRE_LAUNCH,

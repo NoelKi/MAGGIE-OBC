@@ -154,7 +154,8 @@ private:
     /// (oder Mechanik fest): dann einmal auf Zeit fahren und als fertig werten.
     static constexpr uint8_t  HDRM_ENCODER_DEAD_TRIES = 3;
     static constexpr long     HDRM_NO_MOVE_COUNTS     = 20;
-    /// Fahrt auf Zeit ohne Encoder: Motor 1 brauchte 1,1 s fuer 165 Grad.
+    /// Fahrt auf Zeit ohne Encoder: Motor 1 brauchte 1,1 s fuer 165 Grad,
+    /// fuer HDRM_OPEN_DEG = 180 also ~1,2 s - 1,5 s mit Reserve.
     static constexpr uint32_t HDRM_OPEN_LOOP_MS    = 1500;
     static constexpr int16_t  HDRM_OPEN_LOOP_SPEED = 220;
     /// Pause vor Versuch n: n x HDRM_RETRY_PAUSE_MS, hoechstens HDRM_RETRY_PAUSE_MAX_MS.
